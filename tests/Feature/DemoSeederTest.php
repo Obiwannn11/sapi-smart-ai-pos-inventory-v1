@@ -22,6 +22,7 @@ function penandaTransaksi(Tenant $tenant, User $kasir, Carbon $day, string $stat
         'user_id' => $kasir->id,
         'code' => 'PENANDA-'.$day->format('Ymd'),
         'status' => $status,
+        'subtotal_amount' => 10000,
         'total_amount' => 10000,
         'change_amount' => 0,
         'source' => 'pos',
@@ -45,6 +46,38 @@ function transaksiPadaHari(Tenant $tenant, Carbon $day): int
         ->where('tenant_id', $tenant->id)
         ->whereBetween('created_at', [$day->copy()->startOfDay(), $day->copy()->endOfDay()])
         ->count();
+}
+
+/**
+ * Memastikan uang tiap penjualan selesai utuh: komponennya berjumlah total,
+ * dan subtotalnya sama dengan jumlah barisnya.
+ *
+ * Yang kedua bukan pengulangan: ringkasan laba membaca `subtotal_amount`
+ * sedangkan laba per produk membaca `transaction_items.subtotal`, jadi
+ * selisih keduanya tampil sebagai dua angka berbeda di satu layar.
+ */
+function pastikanUangTransaksiUtuh(Tenant $tenant): void
+{
+    $penjualan = DB::table('transactions')
+        ->where('tenant_id', $tenant->id)
+        ->where('status', 'completed')
+        ->where('code', 'not like', 'PENANDA-%')
+        ->get();
+
+    expect($penjualan)->not->toBeEmpty();
+
+    $jumlahBaris = DB::table('transaction_items')
+        ->whereIn('transaction_id', $penjualan->pluck('id'))
+        ->groupBy('transaction_id')
+        ->selectRaw('transaction_id, SUM(subtotal) as jumlah')
+        ->pluck('jumlah', 'transaction_id');
+
+    $selisih = $penjualan->filter(fn ($trx) => (float) $trx->subtotal_amount
+            + (float) $trx->tax_amount
+            + (float) $trx->service_charge_amount !== (float) $trx->total_amount
+        || (float) $trx->subtotal_amount !== (float) $jumlahBaris[$trx->id]);
+
+    expect($selisih->pluck('code')->all())->toBe([]);
 }
 
 it('hanya menyemai hari yang belum punya transaksi', function () {
@@ -180,4 +213,36 @@ it('tidak menyemai ulang hari yang penjualannya sudah selesai', function () {
     $this->seed(DemoTransactionSeeder::class);
 
     expect(jumlahTransaksi($tenant))->toBe($sebelum);
+});
+
+it('menulis komponen uang yang berjumlah total di seeder Kopi Nusantara', function () {
+    $this->seed(DatabaseSeeder::class);
+
+    $tenant = Tenant::where('slug', 'kopi-nusantara')->firstOrFail();
+    $kasir = User::where('tenant_id', $tenant->id)->where('role', 'cashier')->firstOrFail();
+
+    for ($daysAgo = 89; $daysAgo >= 1; $daysAgo--) {
+        penandaTransaksi($tenant, $kasir, Carbon::today()->subDays($daysAgo));
+    }
+
+    $this->seed(DemoTransactionSeeder::class);
+
+    pastikanUangTransaksiUtuh($tenant);
+});
+
+it('menulis komponen uang yang berjumlah total di seeder Kopi Story', function () {
+    $tenant = Tenant::factory()->create(['slug' => 'kopi-story', 'name' => 'Kopi Story']);
+    $kasir = User::factory()->create([
+        'tenant_id' => $tenant->id,
+        'email' => 'kasir@kopistory.test',
+        'role' => 'cashier',
+    ]);
+
+    for ($day = Carbon::parse('2026-01-01'); $day->lt(Carbon::today()); $day->addDay()) {
+        penandaTransaksi($tenant, $kasir, $day->copy());
+    }
+
+    $this->seed(CafeStudyCaseSeeder::class);
+
+    pastikanUangTransaksiUtuh($tenant);
 });

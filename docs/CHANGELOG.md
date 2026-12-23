@@ -61,6 +61,7 @@ Satu baris per entri, urut dari terbaru — sama dengan urutan isinya di bawah. 
 
 | Tanggal | Tipe | Area | Judul |
 |---|---|---|---|
+| 2026-12-24 | HOTFIX | Data Demo | Seeder Demo Menulis Subtotal Penjualannya — Toko Demo yang Sehat Berhenti Terbaca Rugi (BL-113) |
 | 2026-12-11 | HOTFIX | API | Tutup Kas Mobile Memakai Rekonsiliasi yang Sama dengan Web — Tidak Lagi Menghitung Uang Kasir Lain dan Penjualan Offline Kemarin (BL-028) |
 | 2026-09-17 | DECISION | Saran Jual | Jenis Saran Berhenti Berganti Nama di Tengah Jalan dari Laporan ke Setelan |
 | 2026-09-17 | DECISION | Harga | Satu Nama untuk Harga Terendah: "Lantai Untung" Jadi "Batas Untung" di Seluruh Layar Pemilik |
@@ -301,6 +302,21 @@ Satu baris per entri, urut dari terbaru — sama dengan urutan isinya di bawah. 
 ---
 
 ## Revision History
+
+### [HOTFIX] Seeder Demo Menulis Subtotal Penjualannya — Toko Demo yang Sehat Berhenti Terbaca Rugi (BL-113)
+
+- **Tanggal:** 2026-12-24
+- **Tipe:** HOTFIX
+- **Area:** Data Demo
+- **Fase Terkait:** Di Luar Fase — menutup `[BL-113]`
+- **Breaking Change:** Tidak. Hanya seeder demo; transaksi kasir tidak tersentuh.
+- **Deskripsi:** `DemoTransactionSeeder` dan `CafeStudyCaseSeeder` menulis transaksi tanpa `subtotal_amount`, sehingga kolomnya jatuh ke bawaan 0. `ProfitService` membaca kolom itu sebagai omzet bersih, jadi laba Kopi Nusantara dan Kopi Story terbaca minus di AI Analysis, MCP, dan link data. Keduanya kini menulis `subtotal_amount`, `tax_amount`, dan `service_charge_amount` seperti `SquidCoffeeSeeder`.
+- **Penjaga:** dua test menuntut tiap penjualan selesai hasil seeder memenuhi `subtotal + pajak + biaya layanan = total`, dan subtotalnya sama dengan jumlah barisnya. Syarat kedua ada karena ringkasan laba dan laba per produk membaca dua tabel berbeda.
+- **Data yang sudah terlanjur:** seeder melewati hari yang sudah terisi, jadi menjalankannya ulang tidak memperbaiki baris lama. Di basis data lokal 1.019 baris (Kopi Nusantara 309, Kopi Story 710) disamakan sekali jalan, `subtotal_amount = total_amount`, tanpa migrasi. Margin kedua tenant kini terbaca sekitar 67%. Basis data demo lain yang disemai sesudah 2026-08-28 perlu perlakuan yang sama.
+- **File Terdampak:**
+  - `database/seeders/DemoTransactionSeeder.php`
+  - `database/seeders/CafeStudyCaseSeeder.php`
+  - `tests/Feature/DemoSeederTest.php`
 
 ### [HOTFIX] Tutup Kas Mobile Memakai Rekonsiliasi yang Sama dengan Web — Tidak Lagi Menghitung Uang Kasir Lain dan Penjualan Offline Kemarin (BL-028)
 
