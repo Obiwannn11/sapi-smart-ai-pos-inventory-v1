@@ -267,7 +267,7 @@ test('void throws exception for non-completed transactions', function () {
 
     // Void again - should fail because status is now 'voided'
     expect(fn () => $this->service->void($transaction->fresh()))
-        ->toThrow(\Exception::class, 'completed');
+        ->toThrow(\Exception::class, 'Hanya transaksi yang sudah selesai yang bisa di-void.');
 });
 
 test('checkout uses DB price not client price', function () {

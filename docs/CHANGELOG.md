@@ -61,6 +61,7 @@ Satu baris per entri, urut dari terbaru — sama dengan urutan isinya di bawah. 
 
 | Tanggal | Tipe | Area | Judul |
 |---|---|---|---|
+| 2026-12-11 | HOTFIX | API | Tutup Kas Mobile Memakai Rekonsiliasi yang Sama dengan Web — Tidak Lagi Menghitung Uang Kasir Lain dan Penjualan Offline Kemarin (BL-028) |
 | 2026-09-17 | DECISION | Saran Jual | Jenis Saran Berhenti Berganti Nama di Tengah Jalan dari Laporan ke Setelan |
 | 2026-09-17 | DECISION | Harga | Satu Nama untuk Harga Terendah: "Lantai Untung" Jadi "Batas Untung" di Seluruh Layar Pemilik |
 | 2026-09-17 | DECISION | Publik | Landing Berhenti Menjanjikan Ramalan Stok, Setup oleh AI, dan "AI Dilatih Khusus Per-Toko" |
@@ -300,6 +301,21 @@ Satu baris per entri, urut dari terbaru — sama dengan urutan isinya di bawah. 
 ---
 
 ## Revision History
+
+### [HOTFIX] Tutup Kas Mobile Memakai Rekonsiliasi yang Sama dengan Web — Tidak Lagi Menghitung Uang Kasir Lain dan Penjualan Offline Kemarin (BL-028)
+
+- **Tanggal:** 2026-12-11
+- **Tipe:** HOTFIX
+- **Area:** API / Kas
+- **Fase Terkait:** Di Luar Fase — menyusul `[BL-028]` Tahap B langkah 2; menutup jalur mobile yang dicatat entri itu sebagai "sengaja tidak disentuh". Kodenya ditulis 2026-09-15 bersama langkah 2, tapi tertinggal tanpa commit di sebuah worktree sampai hari ini; sisa worktree itu sudah masuk lewat commit lain dan tidak ikut di sini.
+- **Breaking Change:** Tidak ada perubahan bentuk respons. Angkanya yang berubah: `POST /api/v1/mobile/cash-drawer/close` dan `GET /api/v1/mobile/cash-drawer/{cashDrawer}/summary` kini hanya menghitung penjualan yang tercatat masuk laci itu.
+- **Deskripsi:** `close()` mobile menghitung `expected_amount` sendiri dengan penyaring `tenant_id` + `created_at` — cacat #2 (seluruh uang tunai toko diaku tiap laci yang terbuka bersamaan) dan #3 (penjualan offline yang tersinkron belakangan jatuh ke laci yang sedang terbuka) yang sudah diperbaiki untuk kasir web. Sekarang ia mencari sesi lewat `CashDrawer::openFor()` dan mengambil `expected_amount` dari `CashDrawerReconciliation::for()`, sama persis dengan `Cashier\CashDrawerController::close()`.
+- **Rekap sesi ikut diubah:** `summary()` memakai jendela `created_at` yang sama cacatnya, jadi rekapnya akan menampilkan angka yang berbeda dari yang barusan dipakai menutup kas. `transaction_count` kini diambil dari rekonsiliasi, dan rekap per metode membaca `cash_drawer_id` laci itu.
+- **Keputusan yang perlu diingat:** rekap per metode **tetap lewat `PaymentMethodRecap`**, bukan `payment_summary` milik rekonsiliasi. Yang kedua menjumlahkan uang yang DISERAHKAN (kembalian dipisah di `change_out`) dan tidak membawa `id` — memakainya di sini akan membatalkan `[BL-109]` dan mengubah bentuk respons. Himpunan transaksinya tetap sama dengan yang dibaca `close()`.
+- **File Terdampak:**
+  - `app/Http/Controllers/Api/V1/Mobile/MobileCashDrawerController.php` — `close()` dan `summary()`
+  - `tests/Feature/Api/MobileCashDrawerReconciliationTest.php` — **baru**, 5 test: dua kasir bersamaan, penjualan offline ber-`occurred_at` sebelum sesi, kesamaan dengan rekonsiliasi web, rekap sesi, tutup tanpa sesi
+  - `tests/Feature/PaymentMethodRecapTest.php` — test rekap mobile kini memberi penjualannya `cash_drawer_id`, seperti `checkout()`
 
 ### [DECISION] Jenis Saran Berhenti Berganti Nama di Tengah Jalan dari Laporan ke Setelan
 

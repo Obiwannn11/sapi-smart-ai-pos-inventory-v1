@@ -5,14 +5,17 @@ namespace App\Http\Controllers\Api\V1\Mobile;
 use App\Http\Controllers\Controller;
 use App\Models\CashDrawer;
 use App\Models\Transaction;
-use App\Models\TransactionPayment;
+use App\Services\CashDrawerReconciliation;
 use App\Services\PaymentMethodRecap;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class MobileCashDrawerController extends Controller
 {
-    public function __construct(private PaymentMethodRecap $paymentRecap) {}
+    public function __construct(
+        private PaymentMethodRecap $paymentRecap,
+        private CashDrawerReconciliation $reconciliation,
+    ) {}
 
     public function status(): JsonResponse
     {
@@ -57,6 +60,16 @@ class MobileCashDrawerController extends Controller
         ], 201);
     }
 
+    /**
+     * Tutup kas dari aplikasi mobile.
+     *
+     * `expected_amount` diambil dari `CashDrawerReconciliation`, sumber yang
+     * sama dengan tutup kas web. Versi sebelumnya menghitung sendiri dengan
+     * penyaring `tenant_id` + `created_at` — cacat #2 dan #3 `[BL-028]` yang
+     * lolos dari Tahap A di jalur ini: dua kasir yang shift bersamaan sama-sama
+     * mengaku memegang seluruh uang tunai toko, dan penjualan offline yang
+     * tersinkron belakangan jatuh ke laci yang sedang terbuka saat sinkron.
+     */
     public function close(Request $request): JsonResponse
     {
         $request->validate([
@@ -64,31 +77,13 @@ class MobileCashDrawerController extends Controller
             'notes' => 'nullable|string|max:500',
         ]);
 
-        $drawer = CashDrawer::where('user_id', auth()->id())
-            ->whereNull('closed_at')
-            ->first();
+        $drawer = CashDrawer::openFor(auth()->id());
 
         if (! $drawer) {
             return response()->json(['message' => 'Tidak ada sesi kas yang terbuka.'], 422);
         }
 
-        $expectedCashFromPayments = TransactionPayment::query()
-            ->whereHas('paymentMethod', fn ($q) => $q->where('type', 'cash'))
-            ->whereHas('transaction', function ($q) use ($drawer) {
-                $q->where('tenant_id', $drawer->tenant_id)
-                    ->where('status', 'completed')
-                    ->where('created_at', '>=', $drawer->opened_at)
-                    ->where('created_at', '<=', now());
-            })
-            ->sum('amount');
-
-        $totalChangeGiven = Transaction::where('tenant_id', $drawer->tenant_id)
-            ->where('status', 'completed')
-            ->where('created_at', '>=', $drawer->opened_at)
-            ->where('created_at', '<=', now())
-            ->sum('change_amount');
-
-        $expectedAmount = $drawer->opening_amount + $expectedCashFromPayments - $totalChangeGiven;
+        $expectedAmount = $this->reconciliation->for($drawer)['expected_amount'];
         $closingAmount = $request->closing_amount;
 
         $drawer->update([
@@ -121,22 +116,17 @@ class MobileCashDrawerController extends Controller
             return response()->json(['message' => 'Anda tidak memiliki akses ke sesi kas ini.'], 403);
         }
 
-        // Satu kueri transaksi untuk dua jawaban: rekapnya dan jumlahnya.
-        // Sebelumnya keduanya menulis penyaring sesinya masing-masing, dan
-        // rekapnya menjumlahkan uang yang diserahkan — kembalian ikut terhitung
-        // sebagai pendapatan tunai ([BL-109]). `close()` di berkas ini tidak
-        // pernah punya cacat itu; ia sudah mengurangkan `change_amount` sendiri.
-        $sessionTransactions = Transaction::where('tenant_id', $cashDrawer->tenant_id)
-            ->where('status', 'completed')
-            ->where('created_at', '>=', $cashDrawer->opened_at)
-            ->where('created_at', '<=', $cashDrawer->closed_at ?? now());
+        // Himpunan transaksinya sama dengan yang dibaca `close()` lewat
+        // `CashDrawerReconciliation`: penjualan yang tercatat masuk laci ini
+        // (`cash_drawer_id`), bukan semua penjualan toko di rentang jam sesi.
+        // Rekapnya tetap lewat `PaymentMethodRecap`, bukan `payment_summary`
+        // milik rekonsiliasi — yang itu uang DISERAHKAN, belum dikurangi
+        // kembalian, dan menampilkannya di sini membatalkan [BL-109].
+        $drawerTransactions = $cashDrawer->transactions()
+            ->where('status', Transaction::STATUS_COMPLETED)
+            ->getQuery();
 
-        $paymentSummary = $this->paymentRecap->for(
-            clone $sessionTransactions,
-            $cashDrawer->tenant_id
-        );
-
-        $transactionCount = (clone $sessionTransactions)->count();
+        $paymentSummary = $this->paymentRecap->for($drawerTransactions, $cashDrawer->tenant_id);
 
         return response()->json([
             'data' => [
@@ -151,7 +141,7 @@ class MobileCashDrawerController extends Controller
                     'closed_at' => $cashDrawer->closed_at,
                     'is_open' => is_null($cashDrawer->closed_at),
                 ],
-                'transaction_count' => $transactionCount,
+                'transaction_count' => $this->reconciliation->for($cashDrawer)['transaction_count'],
                 'payment_summary' => $paymentSummary,
             ],
         ]);

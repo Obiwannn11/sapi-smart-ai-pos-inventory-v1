@@ -149,7 +149,10 @@ test('mobile drawer summary reports the same net figure its close() already used
         'opened_at' => now()->subHour(),
     ]);
 
-    cashSale($this->tenant, $this->owner, total: 39000, tendered: 89000);
+    // Rekap sesi membaca laci yang tercatat pada penjualan ([BL-028]), jadi
+    // penjualannya harus memegang laci ini — seperti yang dilakukan checkout().
+    cashSale($this->tenant, $this->owner, total: 39000, tendered: 89000)
+        ->update(['cash_drawer_id' => $drawer->id]);
 
     Sanctum::actingAs($this->owner, ['mobile:use']);
 
