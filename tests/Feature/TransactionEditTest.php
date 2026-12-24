@@ -203,3 +203,34 @@ test('edit transaksi lama tanpa pajak tidak menumbuhkan pajak', function () {
         ->and((float) $edited->tax_amount)->toBe(0.0)
         ->and($edited->tax_mode)->toBeNull();
 });
+
+test('edit mempertahankan nama barang yang tercetak di struk', function () {
+    ['owner' => $owner, 'variant' => $variant, 'cash' => $cash, 'transaction' => $tx] = makeEditContext();
+    $tx->items()->update(['variant_name' => 'Croissant - Plain']);
+
+    actingAs($owner)
+        ->put(route('cashier.transactions.update', $tx->id), [
+            'items' => [['variant_id' => $variant->id, 'qty' => 3]],
+            'payments' => [['payment_method_id' => $cash->id, 'amount' => 75000]],
+        ])
+        ->assertSessionHas('success');
+
+    expect($tx->fresh()->items->sole()->variant_name)->toBe('Croissant - Plain');
+});
+
+test('barang yang ditambahkan lewat edit memakai nama lengkap seperti di kasir', function () {
+    ['tenant' => $tenant, 'owner' => $owner, 'cash' => $cash, 'transaction' => $tx] = makeEditContext();
+    $croissant = Product::factory()->create(['tenant_id' => $tenant->id, 'name' => 'Croissant']);
+    $plain = ProductVariant::factory()->create([
+        'product_id' => $croissant->id, 'name' => 'Plain', 'price' => 20000, 'stock' => 10,
+    ]);
+
+    actingAs($owner)
+        ->put(route('cashier.transactions.update', $tx->id), [
+            'items' => [['variant_id' => $plain->id, 'qty' => 1]],
+            'payments' => [['payment_method_id' => $cash->id, 'amount' => 20000]],
+        ])
+        ->assertSessionHas('success');
+
+    expect($tx->fresh()->items->sole()->variant_name)->toBe('Croissant - Plain');
+});

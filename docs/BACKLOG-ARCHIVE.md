@@ -10,6 +10,23 @@
 
 ## Daftar Entri
 
+### [BL-117] Nama Varian di Baris Penjualan Berbeda Tergantung Jalurnya — Satu Varian Bisa Terbaca Dua Baris di Laporan
+- **Ditemukan:** 2026-12-24 (temuan ikutan `[BL-113]`)
+- **Sumber:** Penelusuran `transaction_items.variant_name` di basis data lokal dan penulisnya di kode
+- **Status:** Selesai (2026-12-24) — lihat `[HOTFIX] Satu Varian Berhenti Terbaca Dua Baris oleh AI, dan Edit Transaksi Berhenti Mengganti Nama Barang di Struk (BL-117)` di `docs/CHANGELOG.md`. Usulan 2 dikerjakan apa adanya; usulan 1 **dibalik** karena struk mengandalkan nama lengkap
+- **Prioritas:** Medium — total omzet dan laba tetap benar; yang terpecah adalah laba per produk dan produk terlaris yang dibaca AI. Tabel Produk Terlaris di laporan owner TIDAK terkena: ia mengelompokkan per id varian. Penulisnya kode kasir, jadi tenant sungguhan ikut terkena, bukan hanya data demo
+- **Area Terdampak:**
+  - `resources/js/Pages/Cashier/POS.vue:394`, `resources/js/Components/ModifierModal.vue:156` — mengirim nama lengkap, `Produk - Varian`
+  - `resources/js/Pages/Cashier/POS.vue:952` — jalur saran jual mengirim `suggested_variant_name`
+  - `app/Services/TransactionService.php:675,1162` — menyimpan nama kiriman klien apa adanya
+  - `app/Services/TransactionEditService.php:278` — menulis `$variant->name`, nama variannya saja
+  - `app/Services/AiContextService.php:58` — produk terlaris untuk AI, dikelompokkan per `variant_name`
+  - `app/Services/ProfitService.php:148` — laba per produk mengelompokkan per `variant_name`, dan docblock-nya menganggap isinya hanya nama varian
+- **Deskripsi:** Croissant yang dijual lewat katalog tersimpan sebagai "Croissant - Plain"; sesudah transaksinya diedit, baris yang sama tersimpan sebagai "Plain". Dua layanan yang mengelompokkan per nama membacanya sebagai dua varian. Di data lokal: 50 baris di Kopi Nusantara dan 3 di Kopi Story bernama lengkap, sisanya (hasil seeder) nama varian saja.
+- **Usulan Perbaikan:**
+  1. Tetapkan satu bentuk nama dan tulis dari server (`$variant->name`), bukan dari kiriman klien. Periksa dulu struk dan riwayat, yang mungkin mengandalkan nama lengkap untuk menampilkan nama produknya.
+  2. Kelompokkan `ProfitService` dan `AiContextService` per `product_variant_id`, seperti yang sudah dilakukan `ReportController::topProducts()`, supaya baris lama yang sudah berbeda nama ikut menyatu tanpa mengubah datanya.
+
 ### [BL-113] Seeder Demo Menulis Transaksi Tanpa `subtotal_amount` — Laba Kopi Nusantara dan Kopi Story Terbaca Rugi Besar di AI Analysis, MCP, dan Link Data
 - **Ditemukan:** 2026-09-15
 - **Sumber:** uji ujung ke ujung endpoint link data untuk AI (`[BL-102]` tahap 2) terhadap basis data lokal

@@ -105,23 +105,6 @@ lalu baca hanya potongan barisnya. Status entri yang sudah selesai bisa dijawab 
 >
 > ~~Urutan yang disarankan, termurah dulu: `[BL-084]` → `[BL-085]` (keduanya satu berkas, tanpa skema) → `[BL-086]` (UI + pemecahan rute) → `[BL-088]` → `[BL-087]`.~~ **Seluruh jalur ini tertutup 2026-08-21**, urutannya diikuti apa adanya — termasuk alasannya, karena `[BL-087]` mengubah rumus `expected_amount` dan harus mendarat sesudah `[BL-086]` supaya layar tutup kas tidak dibongkar dua kali. `[BL-093]` yang dipecah dari `[BL-087]` menyusul 2026-09-06. Tidak ada sisa yang terbuka dari daftar ini.
 
-### [BL-117] Nama Varian di Baris Penjualan Berbeda Tergantung Jalurnya — Satu Varian Bisa Terbaca Dua Baris di Laporan
-- **Ditemukan:** 2026-12-24 (temuan ikutan `[BL-113]`)
-- **Sumber:** Penelusuran `transaction_items.variant_name` di basis data lokal dan penulisnya di kode
-- **Status:** Open
-- **Prioritas:** Medium — total omzet dan laba tetap benar; yang terpecah adalah laba per produk dan produk terlaris yang dibaca AI. Tabel Produk Terlaris di laporan owner TIDAK terkena: ia mengelompokkan per id varian. Penulisnya kode kasir, jadi tenant sungguhan ikut terkena, bukan hanya data demo
-- **Area Terdampak:**
-  - `resources/js/Pages/Cashier/POS.vue:394`, `resources/js/Components/ModifierModal.vue:156` — mengirim nama lengkap, `Produk - Varian`
-  - `resources/js/Pages/Cashier/POS.vue:952` — jalur saran jual mengirim `suggested_variant_name`
-  - `app/Services/TransactionService.php:675,1162` — menyimpan nama kiriman klien apa adanya
-  - `app/Services/TransactionEditService.php:278` — menulis `$variant->name`, nama variannya saja
-  - `app/Services/AiContextService.php:58` — produk terlaris untuk AI, dikelompokkan per `variant_name`
-  - `app/Services/ProfitService.php:148` — laba per produk mengelompokkan per `variant_name`, dan docblock-nya menganggap isinya hanya nama varian
-- **Deskripsi:** Croissant yang dijual lewat katalog tersimpan sebagai "Croissant - Plain"; sesudah transaksinya diedit, baris yang sama tersimpan sebagai "Plain". Dua layanan yang mengelompokkan per nama membacanya sebagai dua varian. Di data lokal: 50 baris di Kopi Nusantara dan 3 di Kopi Story bernama lengkap, sisanya (hasil seeder) nama varian saja.
-- **Usulan Perbaikan:**
-  1. Tetapkan satu bentuk nama dan tulis dari server (`$variant->name`), bukan dari kiriman klien. Periksa dulu struk dan riwayat, yang mungkin mengandalkan nama lengkap untuk menampilkan nama produknya.
-  2. Kelompokkan `ProfitService` dan `AiContextService` per `product_variant_id`, seperti yang sudah dilakukan `ReportController::topProducts()`, supaya baris lama yang sudah berbeda nama ikut menyatu tanpa mengubah datanya.
-
 ### [BL-116] Potongan Hanya Terlaporkan Sehari — Rekap Bulanan, Performa per Aturan, dan Omzet Sebelum Potongan Tidak Ada di Mana Pun
 - **Ditemukan:** 2026-09-16
 - **Sumber:** Pertanyaan pemilik 2026-09-16: *"apakah ada pencatatan dalam bentuk paket diskon … owner bisa liat penjualan produk murni dan di bagian lain dia dapat liat performa dari diskonnya, apakah banyak pakai, berapa total uang digunakan untuk diskon"*. Sudah **diverifikasi terhadap kode**: pencatatan per barisnya lengkap sejak `[BL-018]`, yang belum ada adalah yang MEMBACANYA
@@ -765,6 +748,7 @@ Isi lengkap entri yang sudah selesai dipindahkan ke **`docs/BACKLOG-ARCHIVE.md`*
 
 | ID | Judul | Selesai | Entri penutup di `docs/CHANGELOG.md` |
 |---|---|---|---|
+| `BL-117` | Nama varian di baris penjualan berbeda tergantung jalurnya — satu varian terbaca dua baris oleh AI | 2026-12-24 (laba per produk dan produk terlaris AI dikelompokkan per id varian; edit transaksi mempertahankan nama yang tercetak. Usulan menulis nama varian saja dari server ditolak: struk dan papan dapur menampilkan kolom itu apa adanya) | `[HOTFIX] Satu Varian Berhenti Terbaca Dua Baris oleh AI, dan Edit Transaksi Berhenti Mengganti Nama Barang di Struk (BL-117)` |
 | `BL-113` | Seeder demo menulis transaksi tanpa `subtotal_amount` — laba dua tenant demo terbaca rugi | 2026-12-24 (kedua seeder menulis komponen uangnya, dua test penjaga, dan 1.019 baris lokal diperbaiki sekali jalan tanpa migrasi; temuan ikutannya jadi `[BL-117]`) | `[HOTFIX] Seeder Demo Menulis Subtotal Penjualannya — Toko Demo yang Sehat Berhenti Terbaca Rugi (BL-113)` |
 | `BL-115` | Penjualan offline kehilangan jejak potongannya — diskon dan harga khusus tidak terhitung di laporan mana pun | 2026-09-16 (payload membawa harga katalog dan aturan yang dilihat perangkat; server mengisi jejaknya sendiri dan memverifikasi klaimnya; harga khusus offline hanya sah dari owner; potongan tanpa aturan tetap dicatat lalu ditandai) | `[HOTFIX] Penjualan Offline Akhirnya Mencatat Jejak Potongannya — Diskon dan Harga Khusus Berhenti Hilang dari Laporan (BL-115)` |
 | `BL-104` | Gerai acara tetap bisa membuka tagihan yang hampir pasti jadi kas negatif | 2026-09-15 (setelan `open_bill_enabled`, bawaan menyala; ditolak di `TransactionService::checkout()` sehingga POS, mobile, dan sinkron tertutup bersama; tombol "Tunda Bayar" disembunyikan; pelunasan tagihan lama tidak disentuh; paket "Gerai Acara & Bazar" menyetelnya mati) | `[ADDITION] Outlet Bisa Menutup Tagihan Terbuka — Tombolnya Hilang, Server Menolak, Tagihan Lama Tetap Bisa Dilunasi (BL-104)` |

@@ -61,6 +61,7 @@ Satu baris per entri, urut dari terbaru — sama dengan urutan isinya di bawah. 
 
 | Tanggal | Tipe | Area | Judul |
 |---|---|---|---|
+| 2026-12-24 | HOTFIX | AI / Kasir | Satu Varian Berhenti Terbaca Dua Baris oleh AI, dan Edit Transaksi Berhenti Mengganti Nama Barang di Struk (BL-117) |
 | 2026-12-24 | HOTFIX | Data Demo | Seeder Demo Menulis Subtotal Penjualannya — Toko Demo yang Sehat Berhenti Terbaca Rugi (BL-113) |
 | 2026-12-11 | HOTFIX | API | Tutup Kas Mobile Memakai Rekonsiliasi yang Sama dengan Web — Tidak Lagi Menghitung Uang Kasir Lain dan Penjualan Offline Kemarin (BL-028) |
 | 2026-09-17 | DECISION | Saran Jual | Jenis Saran Berhenti Berganti Nama di Tengah Jalan dari Laporan ke Setelan |
@@ -302,6 +303,23 @@ Satu baris per entri, urut dari terbaru — sama dengan urutan isinya di bawah. 
 ---
 
 ## Revision History
+
+### [HOTFIX] Satu Varian Berhenti Terbaca Dua Baris oleh AI, dan Edit Transaksi Berhenti Mengganti Nama Barang di Struk (BL-117)
+
+- **Tanggal:** 2026-12-24
+- **Tipe:** HOTFIX
+- **Area:** AI / Kasir
+- **Fase Terkait:** Di Luar Fase — menutup `[BL-117]`
+- **Breaking Change:** Tidak. Bentuk payload AI, MCP, dan link data tetap; tidak ada migrasi dan tidak ada data yang diubah.
+- **Deskripsi:** Kasir menyimpan `transaction_items.variant_name` sebagai "Croissant - Plain", sedangkan edit transaksi menulisnya ulang sebagai "Plain". Dua akibatnya diperbaiki:
+  - **Laba per produk dan produk terlaris untuk AI** mengelompokkan per nama itu, jadi satu varian terpecah jadi dua baris. Keduanya kini mengelompokkan per id varian dengan nama dari katalog, seperti tabel Produk Terlaris owner. Baris lama ikut menyatu.
+  - **Edit transaksi** membuat struk, papan dapur, dan riwayat kehilangan nama produknya. Nama yang sudah tercetak kini dipertahankan, dan barang yang ditambahkan lewat edit memakai "Produk - Varian".
+- **Keputusan yang perlu diingat:** `variant_name` adalah **teks struk**, bukan kunci pengelompokan. Usulan awal entrinya, menulis `$variant->name` dari server, ditolak: kolom itu ditampilkan apa adanya di struk dan papan dapur, dan dokumentasi API mobile menjanjikannya bebas diisi klien.
+- **Yang TIDAK ikut berubah:** transaksi yang sudah terlanjur diedit tetap bernama pendek di struknya. Laporan membacanya dengan benar.
+- **File Terdampak:**
+  - `app/Services/ProfitService.php`, `app/Services/AiContextService.php` — pengelompokan
+  - `app/Services/TransactionEditService.php` — nama yang dipertahankan
+  - `tests/Feature/ProfitServiceTest.php`, `tests/Feature/AiContextServiceTest.php`, `tests/Feature/TransactionEditTest.php` — empat test baru
 
 ### [HOTFIX] Seeder Demo Menulis Subtotal Penjualannya — Toko Demo yang Sehat Berhenti Terbaca Rugi (BL-113)
 

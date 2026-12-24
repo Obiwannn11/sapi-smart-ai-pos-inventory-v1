@@ -101,9 +101,16 @@ class TransactionEditService
             // keadaan basi.
             $expiredMemory = $this->expiredMemory($transaction, $oldQty, $newQty);
 
+            // Nama barang ikut diselamatkan: ia teks yang tercetak di struk dan
+            // tampil di papan dapur, jadi mengoreksi qty tidak boleh mengubah
+            // "Croissant - Plain" menjadi "Plain" ([BL-117]).
+            $nameMemory = $transaction->items
+                ->pluck('variant_name', 'product_variant_id')
+                ->all();
+
             $transaction->items()->each(fn ($i) => $i->modifiers()->delete());
             $transaction->items()->delete();
-            $baseAmount = $this->rebuildItems($transaction, $data['items'], $priceMemory, $expiredMemory);
+            $baseAmount = $this->rebuildItems($transaction, $data['items'], $priceMemory, $expiredMemory, $nameMemory);
 
             // Pajak dihitung ulang dari konteks yang DIBEKUKAN pada transaksi
             // ini, bukan dari setelan tenant hari ini ([BL-065]). Mengoreksi
@@ -240,8 +247,9 @@ class TransactionEditService
      *                                                                                         Baris berdiskon SEBELUM edit, dipetakan per varian. Lihat alasannya di
      *                                                                                         pemanggilnya.
      * @param  array<int, array{qty: int, expiry_date_at_sale: string|null, confirmed_by: int|null, reason: string|null}>  $expiredMemory
+     * @param  array<int, string>  $nameMemory  Nama tercetak sebelum edit, dipetakan per varian.
      */
-    private function rebuildItems(Transaction $transaction, array $items, $priceMemory = null, array $expiredMemory = []): float
+    private function rebuildItems(Transaction $transaction, array $items, $priceMemory = null, array $expiredMemory = [], array $nameMemory = []): float
     {
         $total = 0;
         $priceMemory ??= collect();
@@ -275,7 +283,7 @@ class TransactionEditService
 
             $txItem = $transaction->items()->create([
                 'product_variant_id' => $variant->id,
-                'variant_name' => $variant->name,
+                'variant_name' => $nameMemory[$variant->id] ?? $this->printedName($variant),
                 'qty' => $line['qty'],
                 'unit_price' => $unitPrice,
                 'subtotal' => $subtotal,
@@ -346,6 +354,17 @@ class TransactionEditService
         }
 
         return $memory;
+    }
+
+    /**
+     * Nama untuk barang yang baru ditambahkan lewat edit, sebentuk dengan yang
+     * dikirim kasir (`POS.vue`): "Produk - Varian".
+     */
+    private function printedName(ProductVariant $variant): string
+    {
+        $productName = $variant->product()->withTrashed()->value('name');
+
+        return $productName === null ? $variant->name : $productName.' - '.$variant->name;
     }
 
     /**
