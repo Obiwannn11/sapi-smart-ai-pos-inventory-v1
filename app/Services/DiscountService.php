@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\DiscountRule;
 use App\Models\ProductVariant;
 use App\Models\Tenant;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
 /**
@@ -39,11 +40,10 @@ use Illuminate\Support\Collection;
  *
  * **Keterbatasan yang sudah diketahui dan sengaja diterima:** harga hasil
  * perhitungan ini ikut ter-snapshot `useCatalogCache` bersama katalognya, jadi
- * perangkat yang seharian offline bisa menjual dengan diskon yang berakhir
- * semalam. Di `[BL-074]` konsekuensi serupa hanya membuat ajakan jadi basi; di
- * sini yang basi adalah UANG. Yang menahannya: sinkronisasi offline menandai
- * harga yang tidak cocok dengan harga sah mana pun sebagai `needs_review`,
- * jadi selisihnya sampai ke meja owner alih-alih hilang.
+ * snapshot itu membawa batas berlaku ([BL-103] K3): lewat tengah malam hari toko,
+ * perangkat yang masih offline kembali menjual harga katalog. Sisanya — aturan
+ * yang diubah di tengah hari — ditangkap sinkronisasi, yang menandai harga yang
+ * tidak cocok dengan harga sah mana pun sebagai `needs_review`.
  */
 class DiscountService
 {
@@ -115,9 +115,11 @@ class DiscountService
      * checkout multi-item), supaya tidak ada N+1 di jalur terpanas aplikasi.
      *
      * @param  list<int>  $variantIds
+     * @param  ?Carbon  $on  tanggal penilaiannya; penjualan offline dinilai pada saat
+     *                       ia TERJADI, bukan saat tersambung ([BL-103] K2)
      * @return Collection<int, DiscountRule> dipetakan per product_variant_id
      */
-    public function rulesFor(Tenant $tenant, array $variantIds): Collection
+    public function rulesFor(Tenant $tenant, array $variantIds, ?Carbon $on = null): Collection
     {
         if ($variantIds === []) {
             return collect();
@@ -129,7 +131,7 @@ class DiscountService
         return DiscountRule::withoutGlobalScopes()
             ->where('tenant_id', $tenant->id)
             ->whereIn('product_variant_id', $variantIds)
-            ->activeOn(now())
+            ->activeOn($on ?? now())
             ->get()
             ->groupBy('product_variant_id')
             ->map(fn (Collection $rules) => $rules->sortByDesc(
@@ -158,9 +160,11 @@ class DiscountService
      *
      * @return array{price: float, discount: float, rule: ?DiscountRule, floor: ?float, reason: ?string, clamped: bool}
      */
-    public function priceFor(ProductVariant $variant, Tenant $tenant, ?DiscountRule $rule = null): array
+    public function priceFor(ProductVariant $variant, Tenant $tenant, ?DiscountRule $rule = null, ?Carbon $on = null): array
     {
-        return $this->priceWithRule($variant, $tenant, $rule ?? $this->ruleFor($variant, $tenant));
+        $rule ??= $this->rulesFor($tenant, [$variant->id], $on)->get($variant->id);
+
+        return $this->priceWithRule($variant, $tenant, $rule, $on);
     }
 
     /**
@@ -208,7 +212,7 @@ class DiscountService
      *
      * @return array{price: float, discount: float, rule: ?DiscountRule, floor: ?float, reason: ?string, clamped: bool}
      */
-    private function priceWithRule(ProductVariant $variant, Tenant $tenant, ?DiscountRule $rule): array
+    private function priceWithRule(ProductVariant $variant, Tenant $tenant, ?DiscountRule $rule, ?Carbon $on = null): array
     {
         $catalog = (float) $variant->price;
         $floor = $this->floorFor($variant, $tenant);
@@ -226,7 +230,7 @@ class DiscountService
             return $none(self::REASON_NO_RULE);
         }
 
-        if (! $this->isDiscountable($variant)) {
+        if (! $this->isDiscountable($variant, $on)) {
             return $none(self::REASON_EXPIRED);
         }
 
@@ -236,7 +240,7 @@ class DiscountService
             return $none(self::REASON_UNKNOWN_COST);
         }
 
-        $percent = $this->effectivePercent($rule, $variant);
+        $percent = $this->effectivePercent($rule, $variant, $on);
 
         if ($percent <= 0) {
             return $none(self::REASON_NO_CUT_TODAY);
@@ -286,13 +290,13 @@ class DiscountService
      * Aturan (3): barang yang SUDAH kedaluwarsa gugur. Yang mendekati
      * kedaluwarsa justru inti fiturnya.
      */
-    public function isDiscountable(ProductVariant $variant): bool
+    public function isDiscountable(ProductVariant $variant, ?Carbon $on = null): bool
     {
         if ($variant->expiry_date === null) {
             return true;
         }
 
-        return $variant->expiry_date->startOfDay()->gte(now()->startOfDay());
+        return $variant->expiry_date->startOfDay()->gte(($on ?? now())->copy()->startOfDay());
     }
 
     /**
@@ -302,7 +306,7 @@ class DiscountService
      * itulah arti "menyesuaikan" pada permintaan aslinya. Untuk pemicu lain ia
      * rata: lama tak terjual bukan hitungan mundur.
      */
-    public function effectivePercent(DiscountRule $rule, ProductVariant $variant): float
+    public function effectivePercent(DiscountRule $rule, ProductVariant $variant, ?Carbon $on = null): float
     {
         $base = (float) $rule->percent;
         $max = $rule->max_percent === null ? null : (float) $rule->max_percent;
@@ -315,7 +319,7 @@ class DiscountService
             return $base;
         }
 
-        $daysLeft = now()->startOfDay()->diffInDays($variant->expiry_date->startOfDay(), false);
+        $daysLeft = ($on ?? now())->copy()->startOfDay()->diffInDays($variant->expiry_date->startOfDay(), false);
 
         // Ambangnya sama dengan `upsell.pressed_stock.near_expiry_days` supaya
         // owner tidak melihat dua definisi "mendekati kedaluwarsa" yang berbeda

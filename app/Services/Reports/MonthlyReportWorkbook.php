@@ -427,6 +427,10 @@ class MonthlyReportWorkbook
         $lines = [
             ['Harga normal barang terjual', $discount['gross_sales'], self::FORMAT_CURRENCY],
             ['Total dipotong', $discount['total_given'], self::FORMAT_CURRENCY],
+            ...($discount['bundle_given'] > 0 ? [
+                ['Potongan dari paket', $discount['bundle_given'], self::FORMAT_CURRENCY],
+                ['Potongan per barang', $discount['total_given'] - $discount['bundle_given'], self::FORMAT_CURRENCY],
+            ] : []),
             ['Tertagih setelah potongan', $discount['net_sales'], self::FORMAT_CURRENCY],
             ['Baris penjualan berpotongan', $discount['items_discounted'], self::FORMAT_INTEGER],
             ['Di bawah batas untung', $discount['below_floor_total'], self::FORMAT_CURRENCY],

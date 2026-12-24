@@ -69,9 +69,9 @@ test('setelan menamai jenis saran persis seperti tabel laporan menamainya', func
     // bukan judulnya.
     $settings = file_get_contents(resource_path('js/Pages/Owner/Settings/Operations.vue'));
 
-    preg_match_all("/(attach|pressed_stock|upsize|manual): '([^']+)',/", upsellReportCopySource(), $matches, PREG_SET_ORDER);
+    preg_match_all("/(attach|pressed_stock|upsize|manual|bundle): '([^']+)',/", upsellReportCopySource(), $matches, PREG_SET_ORDER);
 
-    expect($matches)->toHaveCount(4);
+    expect($matches)->toHaveCount(5);
 
     foreach ($matches as [, $key, $label]) {
         expect($settings)->toContain("key: '{$key}',")

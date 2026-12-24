@@ -12,6 +12,7 @@ use App\Models\PaymentMethod;
 use App\Models\Product;
 use App\Models\Tenant;
 use App\Models\Transaction;
+use App\Services\Bundle\BundleService;
 use App\Services\DiscountService;
 use App\Services\StockBatchService;
 use App\Services\TransactionService;
@@ -20,6 +21,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
@@ -32,6 +34,7 @@ class POSController extends Controller
         private UpsellIndexBuilder $upsellIndexBuilder,
         private DiscountService $discounts,
         private StockBatchService $batches,
+        private BundleService $bundles,
     ) {}
 
     public function index(): Response|RedirectResponse
@@ -112,7 +115,37 @@ class POSController extends Controller
             // begitu ia ikut ter-snapshot useCatalogCache dan tetap hidup saat
             // perangkat offline — lihat PHASE-UPSELL §Tahap C.
             'upsell' => Inertia::defer(fn () => $this->upsellIndexBuilder->build($user->tenant)),
+            // Paket yang berlaku hari ini ([BL-103]). Terpisah dari kartu
+            // sarannya: potongannya berlaku karena isi keranjang, juga saat
+            // kartunya dimatikan. Satu grup dengan katalog karena alasan yang
+            // sama seperti `upsell`.
+            'bundles' => Inertia::defer(fn () => $this->bundleTerms($user->tenant)),
         ]);
+    }
+
+    /**
+     * Paket untuk alokator di layar kasir, dan sampai kapan harganya boleh
+     * dipercaya tanpa server.
+     *
+     * Batas untungnya sengaja tidak ikut: kasir tidak membutuhkannya untuk
+     * menghitung harga.
+     *
+     * @return array{offers: list<array<string, mixed>>, valid_until: string}
+     */
+    private function bundleTerms(Tenant $tenant): array
+    {
+        return [
+            'offers' => array_map(
+                fn (array $offer) => Arr::only($offer, [
+                    'rule_id', 'version_id', 'trigger_variant_id', 'partner_variant_id',
+                    'trigger_name', 'partner_name', 'label', 'price',
+                ]),
+                $this->bundles->offers($tenant),
+            ),
+            // `ends_on` inklusif, jadi aturan yang berlaku sekarang pasti masih
+            // berlaku sampai hari usaha ini habis — dan tidak pasti sesudahnya.
+            'valid_until' => now()->endOfDay()->toIso8601String(),
+        ];
     }
 
     /**

@@ -50,11 +50,13 @@ const EMPTY_INDEX = { by_variant: {}, cart_level: [], max_per_transaction: 2, ma
  * @param {object} options
  * @param {(variantId: number) => number} options.getVariantStock
  * @param {(variantId: number) => number} options.getCartQtyForVariant
+ * @param {(variantId: number) => boolean} [options.hasFreeTrigger] apakah barang
+ *   pemicu ini masih punya unit yang belum berpasangan dalam paket ([BL-103])
  * @param {(suggestion: object) => boolean} [options.isApplied] apakah jejak
  *   saran yang diterima MASIH ada di keranjang. Composable ini tidak boleh tahu
  *   bentuk keranjang POS, jadi pemeriksaannya dititipkan ke pemanggil.
  */
-export function useUpsell(index, cart, { getVariantStock, getCartQtyForVariant, isApplied = null }) {
+export function useUpsell(index, cart, { getVariantStock, getCartQtyForVariant, hasFreeTrigger = () => true, isApplied = null }) {
     // DITOLAK pelanggan setelah ditawarkan — per keranjang, bukan per sesi.
     //
     // Dulu bernama "dismissed" dan bermakna "tutup saran ini". Sejak mode wajib
@@ -145,17 +147,22 @@ export function useUpsell(index, cart, { getVariantStock, getCartQtyForVariant, 
             return false;
         }
 
-        // Add-on dan naik ukuran MENYENTUH baris pemicunya. Pemicu warisan naik
+        // Add-on dan naik ukuran MENYENTUH baris pemicunya, dan paket butuh
+        // barang pemicunya ada di keranjang. Pemicu warisan naik
         // ukuran (lihat `triggerVariantIds`) sudah tidak punya baris itu, jadi
         // tawarannya tidak bisa dijalankan — `applyUpsell` akan diam saja.
         if (
-            (suggestion.type === 'attach' || suggestion.type === 'upsize')
+            ['attach', 'upsize', 'bundle'].includes(suggestion.type)
             && !variantIdsInCart.value.has(suggestion.trigger_variant_id)
         ) {
             return false;
         }
 
         if (!hasRoomInStock(suggestion.suggested_variant_id)) return false;
+
+        if (suggestion.type === 'bundle') {
+            return suggestion.options.length > 0 && hasFreeTrigger(suggestion.trigger_variant_id);
+        }
 
         if (suggestion.type === 'attach') {
             return !modifierIdsOnVariant(suggestion.trigger_variant_id).has(suggestion.suggested_modifier_id);
@@ -189,7 +196,13 @@ export function useUpsell(index, cart, { getVariantStock, getCartQtyForVariant, 
         return sorted.filter((suggestion) => {
             const variantId = suggestion.suggested_variant_id;
 
-            if (!variantId) return true;
+            if (!variantId) {
+                // Kartu paket mewakili SEMUA barang di pilihannya ([BL-103]).
+                for (const option of suggestion.options ?? []) seen.add(option.variant_id);
+
+                return true;
+            }
+
             if (seen.has(variantId)) return false;
 
             seen.add(variantId);
@@ -215,6 +228,21 @@ export function useUpsell(index, cart, { getVariantStock, getCartQtyForVariant, 
         Math.max(0, maxPerTransaction.value - acceptedByKey.value.size - rejectedKeys.value.size)
     );
 
+    /**
+     * Pilihan paket yang barangnya habis, atau sudah ada di keranjang, dibuang
+     * satu per satu — kartunya baru hilang bila tidak ada pilihan tersisa.
+     */
+    const withAvailableOptions = (suggestion) => {
+        if (suggestion.type !== 'bundle') return suggestion;
+
+        return {
+            ...suggestion,
+            options: (suggestion.options ?? []).filter((option) =>
+                hasRoomInStock(option.variant_id) && !variantIdsInCart.value.has(option.variant_id)
+            ),
+        };
+    };
+
     const suggestions = computed(() => {
         if (cart.value.length === 0 || remainingSlots.value === 0) return [];
 
@@ -231,7 +259,7 @@ export function useUpsell(index, cart, { getVariantStock, getCartQtyForVariant, 
         }
 
         return onePerSuggestedVariant(
-            [...pool.values()].filter(isRelevant).sort((a, b) => b.score - a.score)
+            [...pool.values()].map(withAvailableOptions).filter(isRelevant).sort((a, b) => b.score - a.score)
         ).slice(0, remainingSlots.value);
     });
 
@@ -341,8 +369,11 @@ export function useUpsell(index, cart, { getVariantStock, getCartQtyForVariant, 
      * POS offline, dan open bill.
      */
     const collectEvents = () =>
-        [...shownByKey.value.values()].map((suggestion) => {
-            const accepted = acceptedByKey.value.get(suggestion.key);
+        [...shownByKey.value.values()].map((shown) => {
+            const accepted = acceptedByKey.value.get(shown.key);
+            // Yang DITERIMA lebih tahu daripada yang tampil: kartu paket baru
+            // punya barang dan nama setelah kasir memilih salah satunya.
+            const suggestion = accepted ?? shown;
             const status = accepted
                 ? 'accepted'
                 : rejectedKeys.value.has(suggestion.key)

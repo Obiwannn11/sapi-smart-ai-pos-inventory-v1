@@ -93,6 +93,7 @@ class Tenant extends Model
         'min_margin_percent', 'cash_payout_approval_threshold',
         'upsell_mandatory', 'open_bill_enabled', 'order_identity_mode',
         'upsell_attach_enabled', 'upsell_pressed_stock_enabled', 'upsell_upsize_enabled', 'upsell_manual_enabled',
+        'upsell_bundle_enabled',
         'tax_enabled', 'tax_mode', 'tax_rate', 'tax_label', 'tax_lock_opened_until',
         'service_charge_enabled', 'service_charge_rate', 'service_charge_label',
     ];
@@ -128,6 +129,7 @@ class Tenant extends Model
         'upsell_pressed_stock_enabled' => true,
         'upsell_upsize_enabled' => true,
         'upsell_manual_enabled' => true,
+        'upsell_bundle_enabled' => true,
         'order_identity_mode' => self::ORDER_IDENTITY_NONE,
         'tax_enabled' => false,
         'tax_mode' => self::TAX_MODE_EXCLUSIVE,
@@ -157,6 +159,7 @@ class Tenant extends Model
             'upsell_pressed_stock_enabled' => 'boolean',
             'upsell_upsize_enabled' => 'boolean',
             'upsell_manual_enabled' => 'boolean',
+            'upsell_bundle_enabled' => 'boolean',
             'is_demo' => 'boolean',
             'tax_enabled' => 'boolean',
             'tax_lock_opened_until' => 'datetime',
@@ -206,6 +209,7 @@ class Tenant extends Model
             UpsellEvent::TYPE_PRESSED_STOCK => 'upsell_pressed_stock_enabled',
             UpsellEvent::TYPE_UPSIZE => 'upsell_upsize_enabled',
             UpsellEvent::TYPE_MANUAL => 'upsell_manual_enabled',
+            UpsellEvent::TYPE_BUNDLE => 'upsell_bundle_enabled',
         ];
     }
 

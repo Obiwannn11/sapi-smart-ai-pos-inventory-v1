@@ -61,9 +61,10 @@ Satu baris per entri, urut dari terbaru — sama dengan urutan isinya di bawah. 
 
 | Tanggal | Tipe | Area | Judul |
 |---|---|---|---|
+| 2026-12-24 | ADDITION | Kasir / Diskon | Paket Hemat: Harga Paket Ditulis Pemilik, Berlaku Otomatis di Kasir, dan Tetap Tertelusur Saat Offline (BL-103 Butir 2c) |
+| 2026-12-24 | ADDITION | AI | AI Bisa Membaca Foto dan Menyimpan Usulan yang Menunggu Keputusan Manusia (BL-106) |
 | 2026-12-24 | ADDITION | Laporan | Performa per Aturan Diskon, dan Kolom Harga Normal serta Potongan di Excel (BL-116 Butir 3) |
 | 2026-12-24 | HOTFIX | Self-Order / Upsell | Saran Jual Self-Order Berhenti Beranak-Pinak — API Menerima Jawaban Pelanggan atas Saran Sebelumnya (BL-114) |
-| 2026-12-24 | ADDITION | AI | AI Bisa Membaca Foto dan Menyimpan Usulan yang Menunggu Keputusan Manusia (BL-106) |
 | 2026-12-24 | HOTFIX | AI / Kasir | Satu Varian Berhenti Terbaca Dua Baris oleh AI, dan Edit Transaksi Berhenti Mengganti Nama Barang di Struk (BL-117) |
 | 2026-12-24 | HOTFIX | Data Demo | Seeder Demo Menulis Subtotal Penjualannya — Toko Demo yang Sehat Berhenti Terbaca Rugi (BL-113) |
 | 2026-12-11 | HOTFIX | API | Tutup Kas Mobile Memakai Rekonsiliasi yang Sama dengan Web — Tidak Lagi Menghitung Uang Kasir Lain dan Penjualan Offline Kemarin (BL-028) |
@@ -307,29 +308,36 @@ Satu baris per entri, urut dari terbaru — sama dengan urutan isinya di bawah. 
 
 ## Revision History
 
-### [ADDITION] Performa per Aturan Diskon, dan Kolom Harga Normal serta Potongan di Excel (BL-116 Butir 3)
+### [ADDITION] Paket Hemat: Harga Paket Ditulis Pemilik, Berlaku Otomatis di Kasir, dan Tetap Tertelusur Saat Offline (BL-103 Butir 2c)
 - **Tanggal:** 2026-12-24
-- **Fase Terkait:** Di Luar Fase — menutup `[BL-116]`
-- **Dampak:** Rekap harian dan bulanan, unduhan CSV dan Excel, satu kolom baru di `transaction_items`, tiga penulis baris penjualan (kasir, sinkron offline, edit transaksi).
-- **Breaking Change:** Tidak. Kolom barunya nullable dan tidak ada angka lama yang bergeser. **Migrasinya wajib jalan bersama kodenya:** penjualan berpotongan menulis kolom itu.
-- **Deskripsi:** Kartu Potongan Harga kini menjawab "diskon mana yang banyak dipakai": per diskon tampil statusnya, jumlah baris penjualan, qty, potongan, dan yang tertagih, urut potongan terbesar. Tabel yang sama ada di CSV (blok `PERFORMA DISKON`) dan di Excel (lembar `Performa Diskon`). Lembar `Produk Terlaris` mendapat kolom Harga Normal dan Potongan, dengan syarat yang sama dengan CSV-nya: hanya untuk bulan yang punya potongan.
-- **Dua keputusan yang dibiarkan terbuka di backlog, dan jawabannya:**
-  1. **Aturan yang sudah dihapus** tampil satu baris per alasan dan barang, namanya dari `discount_reason` yang beku di baris penjualannya, berstatus "Sudah dihapus".
-  2. **Harga khusus dari pemilik** tampil sebagai satu kelompok, bukan satu baris per alasan: alasannya teks bebas dan nyaris tidak pernah sama dua kali.
-- **Kenapa perlu kolom `discount_source`:** backlognya mengandaikan kedua kelompok itu bisa dibedakan dari kolom yang ada. Ternyata tidak. Begitu aturannya dihapus, `discount_rule_id` jadi NULL, dan barisnya berbentuk sama persis dengan harga khusus di atas batas untung: tanpa aturan, beralasan, tanpa penyetuju. Karena itu asalnya dibekukan saat penjualan terjadi (`rule` atau `owner_price`).
-- **Baris lama tidak ditebak.** Migrasi hanya mengisi yang terbukti dari kolomnya sendiri: yang masih menunjuk aturan, dan yang membawa penyetuju di bawah batas untung. Sisanya, bersama potongan offline tanpa aturan yang cocok, tampil sebagai "Asal potongan tidak tercatat".
-- **Yang dijamin:** jumlah potongan seluruh kelompok selalu sama dengan "Total dipotong" di kartu yang sama.
-- **Yang perlu diketahui pembacanya:** nama dan status aturan adalah keadaannya HARI INI, juga saat membuka bulan lampau. Barangnya diambil dari yang benar-benar terjual, karena aturan bisa disunting ke barang lain.
-- **Yang tidak dikerjakan:** potongan paket (`[BL-116]` butir 4) tetap milik `[BL-103]`, yang kini mencatat tempatnya di laporan ini.
+- **Fase Terkait:** Di Luar Fase — menutup `[BL-103]` beserta potongan paket di `[BL-116]` butir 4
+- **Dampak:** Kasir (online dan offline), edit transaksi, struk (layar, printer, API mobile), strip saran, laporan harian dan bulanan, satu halaman owner baru.
+- **Breaking Change:** Tidak. API mobile mendapat satu kolom tambahan, `bundle_label`. **Migrasinya wajib jalan bersama kodenya:** penjualan kini menulis kolom-kolom barunya.
+- **Deskripsi:** Owner menulis harga untuk dua barang ("Nasi Goreng + Teh Manis Rp 25.000") di halaman **Paket Hemat**. Begitu keduanya ada di keranjang, barang pasangannya dipotong otomatis, dari tombol mana pun ia masuk. Struk mencetak "Paket Nasi Goreng + Teh Manis −Rp 3.000".
+- **Yang dijamin:**
+  1. **Yang dikutip layar sama dengan yang ditagih server.** Pemasangannya ditulis dua kali (`BundleAllocator` dan `support/bundle.js`), dan tes menjalankan keduanya terhadap 300 keranjang acak yang sama.
+  2. **Satu unit pemicu untuk satu paket**, penghematan terbesar menang. Layar menyebut paket mana yang dipakai dan kenapa sisanya harga normal.
+  3. **Tidak bertumpuk dengan diskon barangnya sendiri.** Yang lebih besar berlaku; kalau sama besar, diskonnya yang tercatat dan kartunya tidak tampil.
+  4. **Potongan gugur bersama pemicunya**, di keranjang, di edit transaksi, dan di sinkronisasi. Edit memakai harga paket yang beku di penjualannya, dan tidak pernah menambahkan paket baru.
+- **Batas untung:** harga di bawahnya hanya tersimpan sesudah owner mencentang peringatan yang menyebut batas dan selisihnya; siapa dan kapan ikut tersimpan. Kalau modal naik sesudahnya, harga paket ditahan di batas yang baru sampai owner menyetujuinya lagi dari daftar.
+- **Offline:** harga yang sudah dibayar tidak pernah diubah. Paket dinilai menurut versi yang berlaku **saat penjualan terjadi**, begitu pula diskon per barang (K2). Yang tidak cocok masuk Koreksi Offline dengan kalimat sebabnya. Sesudah hari usaha berganti, perangkat yang masih terputus kembali ke harga normal dan memberi tahu kasir (K3).
+- **Keputusan kecil saat dikerjakan:**
+  1. Satu barang bisa jadi dua baris transaksi bila hanya sebagian unitnya masuk paket. Alternatifnya, harga rata-rata, membuat angka yang tidak ada di menu.
+  2. Mematikan saklar "Paket hemat" di Cara Kerja Sistem hanya menghentikan kartunya. Potongannya berhenti dari halaman Paket Hemat.
+  3. Kartu paket punya kolom sendiri di laporan Saran Jual, bukan ikut "Otomatis": yang menulisnya owner.
+  4. Barang berharga khusus dari owner tidak ditimpa paket, tapi tetap boleh jadi pemicu.
+- **Ikut diperbaiki:** snapshot katalog offline tidak menyimpan pengaturan service charge, sehingga perangkat yang dibuka dalam keadaan terputus menghitung total tanpa service charge.
+- **Yang tidak dikerjakan:** paket di self-order (keputusan pemilik 2026-09-16: belum).
 - **File Terdampak:**
-  - `app/Services/Reports/DiscountPerformance.php` — baru, pengelompokan menurut asal potongan
-  - `app/Http/Controllers/Owner/ReportController.php` — `by_source` di `discountSummary()`, blok CSV
-  - `app/Services/Reports/MonthlyReportWorkbook.php` — lembar `Performa Diskon`, kolom `Produk Terlaris`
-  - `app/Services/TransactionService.php`, `app/Services/TransactionEditService.php` — menulis dan mempertahankan `discount_source`
-  - `app/Models/TransactionItem.php`, `app/Models/DiscountRule.php` — konstanta asal, `statusOn()`
-  - `database/migrations/2026_12_24_184908_add_discount_source_to_transaction_items_table.php`, `database/migrations/2026_12_24_184912_backfill_discount_source_on_transaction_items.php`
-  - `resources/js/Components/DiscountSummaryCard.vue`
-  - `tests/Feature/DynamicDiscountTest.php`, `tests/Feature/Owner/ReportTest.php`, `tests/Feature/Owner/MonthlyReportExcelTest.php`
+  - `app/Services/Bundle/` — baru: `BundleAllocator`, `BundleService`, `BundleRuleWriter`, `OfflineBundleVerifier`
+  - `app/Models/BundleRule.php`, `app/Models/BundleRuleVersion.php`, `app/Http/Controllers/Owner/BundleRuleController.php`, `app/Http/Requests/StoreBundleRuleRequest.php`, `resources/js/Pages/Owner/BundleRules/Index.vue` — baru
+  - `app/Services/TransactionService.php`, `app/Services/TransactionEditService.php`, `app/Services/DiscountService.php`, `app/Http/Requests/StoreTransactionRequest.php`, `app/Http/Requests/SyncOfflineTransactionsRequest.php`
+  - `app/Services/Upsell/Strategies/BundleStrategy.php` (baru), `app/Services/Upsell/UpsellIndexBuilder.php`, `app/Services/Upsell/Suggestion.php`, `app/Services/Upsell/RuleOutcomeResolver.php`
+  - `resources/js/support/bundle.js` (baru), `resources/js/Pages/Cashier/POS.vue`, `resources/js/Components/CartItem.vue`, `resources/js/Components/UpsellStrip.vue`, `resources/js/Components/TransactionEditModal.vue`, `resources/js/Components/TransactionSuccessModal.vue`, `resources/js/composables/useUpsell.js`, `resources/js/composables/useCatalogCache.js`
+  - `resources/js/support/discount.js`, `resources/js/services/escpos.js`, `resources/js/Components/ReceiptModal.vue`, `app/Http/Controllers/Api/V1/Mobile/MobileTransactionController.php`, `resources/views/public/api-docs.blade.php`, `docs/phases-2/API-DOCS-Mobile.md`
+  - `app/Http/Controllers/Owner/ReportController.php`, `app/Services/Reports/DiscountPerformance.php`, `app/Services/Reports/MonthlyReportWorkbook.php`, `app/Http/Controllers/Owner/OfflineReviewController.php`
+  - `database/migrations/2026_12_24_191000_create_bundle_rules_table.php`, `database/migrations/2026_12_24_191004_add_bundle_columns_to_transaction_items_table.php`, `database/migrations/2026_12_24_191008_add_upsell_bundle_enabled_to_tenants_table.php`
+  - `tests/Feature/Bundle/BundleAllocatorTest.php`, `tests/Feature/Bundle/BundleSaleTest.php`
 
 ### [ADDITION] AI Bisa Membaca Foto dan Menyimpan Usulan yang Menunggu Keputusan Manusia (BL-106)
 - **Tanggal:** 2026-12-24
@@ -357,6 +365,30 @@ Satu baris per entri, urut dari terbaru — sama dengan urutan isinya di bawah. 
 - **Catatan Migrasi:** `php artisan migrate` — empat tabel baru, tidak ada tabel lama yang diubah.
 
 ---
+
+### [ADDITION] Performa per Aturan Diskon, dan Kolom Harga Normal serta Potongan di Excel (BL-116 Butir 3)
+- **Tanggal:** 2026-12-24
+- **Fase Terkait:** Di Luar Fase — menutup `[BL-116]`
+- **Dampak:** Rekap harian dan bulanan, unduhan CSV dan Excel, satu kolom baru di `transaction_items`, tiga penulis baris penjualan (kasir, sinkron offline, edit transaksi).
+- **Breaking Change:** Tidak. Kolom barunya nullable dan tidak ada angka lama yang bergeser. **Migrasinya wajib jalan bersama kodenya:** penjualan berpotongan menulis kolom itu.
+- **Deskripsi:** Kartu Potongan Harga kini menjawab "diskon mana yang banyak dipakai": per diskon tampil statusnya, jumlah baris penjualan, qty, potongan, dan yang tertagih, urut potongan terbesar. Tabel yang sama ada di CSV (blok `PERFORMA DISKON`) dan di Excel (lembar `Performa Diskon`). Lembar `Produk Terlaris` mendapat kolom Harga Normal dan Potongan, dengan syarat yang sama dengan CSV-nya: hanya untuk bulan yang punya potongan.
+- **Dua keputusan yang dibiarkan terbuka di backlog, dan jawabannya:**
+  1. **Aturan yang sudah dihapus** tampil satu baris per alasan dan barang, namanya dari `discount_reason` yang beku di baris penjualannya, berstatus "Sudah dihapus".
+  2. **Harga khusus dari pemilik** tampil sebagai satu kelompok, bukan satu baris per alasan: alasannya teks bebas dan nyaris tidak pernah sama dua kali.
+- **Kenapa perlu kolom `discount_source`:** backlognya mengandaikan kedua kelompok itu bisa dibedakan dari kolom yang ada. Ternyata tidak. Begitu aturannya dihapus, `discount_rule_id` jadi NULL, dan barisnya berbentuk sama persis dengan harga khusus di atas batas untung: tanpa aturan, beralasan, tanpa penyetuju. Karena itu asalnya dibekukan saat penjualan terjadi (`rule` atau `owner_price`).
+- **Baris lama tidak ditebak.** Migrasi hanya mengisi yang terbukti dari kolomnya sendiri: yang masih menunjuk aturan, dan yang membawa penyetuju di bawah batas untung. Sisanya, bersama potongan offline tanpa aturan yang cocok, tampil sebagai "Asal potongan tidak tercatat".
+- **Yang dijamin:** jumlah potongan seluruh kelompok selalu sama dengan "Total dipotong" di kartu yang sama.
+- **Yang perlu diketahui pembacanya:** nama dan status aturan adalah keadaannya HARI INI, juga saat membuka bulan lampau. Barangnya diambil dari yang benar-benar terjual, karena aturan bisa disunting ke barang lain.
+- **Yang tidak dikerjakan:** potongan paket (`[BL-116]` butir 4) tetap milik `[BL-103]`, yang kini mencatat tempatnya di laporan ini.
+- **File Terdampak:**
+  - `app/Services/Reports/DiscountPerformance.php` — baru, pengelompokan menurut asal potongan
+  - `app/Http/Controllers/Owner/ReportController.php` — `by_source` di `discountSummary()`, blok CSV
+  - `app/Services/Reports/MonthlyReportWorkbook.php` — lembar `Performa Diskon`, kolom `Produk Terlaris`
+  - `app/Services/TransactionService.php`, `app/Services/TransactionEditService.php` — menulis dan mempertahankan `discount_source`
+  - `app/Models/TransactionItem.php`, `app/Models/DiscountRule.php` — konstanta asal, `statusOn()`
+  - `database/migrations/2026_12_24_184908_add_discount_source_to_transaction_items_table.php`, `database/migrations/2026_12_24_184912_backfill_discount_source_on_transaction_items.php`
+  - `resources/js/Components/DiscountSummaryCard.vue`
+  - `tests/Feature/DynamicDiscountTest.php`, `tests/Feature/Owner/ReportTest.php`, `tests/Feature/Owner/MonthlyReportExcelTest.php`
 
 ### [HOTFIX] Saran Jual Self-Order Berhenti Beranak-Pinak — API Menerima Jawaban Pelanggan atas Saran Sebelumnya (BL-114)
 

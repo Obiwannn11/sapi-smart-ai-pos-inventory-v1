@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\Upsell\RuleOutcomeResolver;
 use App\Services\Upsell\SellableVariantQuery;
 use App\Services\Upsell\Strategies\AttachModifierStrategy;
+use App\Services\Upsell\Strategies\BundleStrategy;
 use App\Services\Upsell\Strategies\ManualRuleStrategy;
 use App\Services\Upsell\Strategies\PressedStockStrategy;
 use App\Services\Upsell\Strategies\UpsizeVariantStrategy;
@@ -347,6 +348,7 @@ test('indeks saran dirakit sekali saja walau dua prop tunda memerlukannya', func
         app(UpsizeVariantStrategy::class),
         app(PressedStockStrategy::class),
         app(ManualRuleStrategy::class),
+        app(BundleStrategy::class),
     ])->makePartial();
 
     // `once()`, bukan `atLeast()`: tanpa memo di controller, `preview` dan

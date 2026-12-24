@@ -115,7 +115,7 @@ test('POS menyelidiki sendiri apakah server sudah kembali', function () {
     // kebetulan berpindah halaman.
     $source = coldStartPosSource();
 
-    expect(str_contains($source, "router.reload({ only: ['products', 'upsell'] })"))->toBe(true, implode("\n", [
+    expect(str_contains($source, "router.reload({ only: ['products', 'upsell', 'bundles'] })"))->toBe(true, implode("\n", [
         'Penyelidik pemulihan berkala di POS.vue hilang.',
         'Tanpa itu, sekali `isOnline` ditandai offline sementara',
         '`navigator.onLine` tetap `true`, tidak ada yang pernah memeriksa',

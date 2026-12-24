@@ -42,6 +42,7 @@ final class Suggestion implements Arrayable
      * @param  float  $score  skor DASAR dari strategi; urutan yang dipakai adalah `rankScore()`
      * @param  ?float  $regularPrice  harga KATALOG varian yang disarankan, pembanding
      *                                `suggestedVariantPrice` untuk tahu apakah ia sedang berdiskon
+     * @param  list<array<string, mixed>>  $options  pilihan di dalam SATU kartu; hanya kartu paket yang memakainya
      */
     public function __construct(
         public readonly string $type,
@@ -56,6 +57,7 @@ final class Suggestion implements Arrayable
         public readonly ?string $suggestedVariantName = null,
         public readonly ?float $suggestedVariantPrice = null,
         public readonly ?float $regularPrice = null,
+        public readonly array $options = [],
     ) {}
 
     /**
@@ -90,6 +92,12 @@ final class Suggestion implements Arrayable
         ?int $suggestedVariantId,
         ?int $suggestedModifierId = null,
     ): string {
+        // Satu kartu paket memuat beberapa pilihan; menjawabnya dengan pilihan
+        // mana pun tetap menjawab kartu yang sama ([BL-103]).
+        if ($type === UpsellEvent::TYPE_BUNDLE) {
+            $suggestedVariantId = null;
+        }
+
         return implode(':', [
             $type,
             $triggerVariantId ?? 'cart',
@@ -151,6 +159,7 @@ final class Suggestion implements Arrayable
             'suggested_variant_regular_price' => $this->regularPrice !== null
                 ? round($this->regularPrice, 2)
                 : null,
+            ...($this->options === [] ? [] : ['options' => $this->options]),
         ];
     }
 

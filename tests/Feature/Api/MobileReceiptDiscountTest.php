@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\BundleRule;
 use App\Models\DiscountRule;
 use App\Models\PaymentMethod;
 use App\Models\Product;
@@ -96,4 +97,32 @@ test('struk mobile tanpa potongan melaporkan jumlah hemat nol', function () {
         ->assertOk()
         ->assertJsonPath('data.transaction.discount_total', '0.00')
         ->assertJsonPath('data.items.0.discount_amount', '0.00');
+});
+
+test('struk mobile menyebut nama paketnya hanya di baris yang dipotong paket', function () {
+    ['cashier' => $cashier, 'transaction' => $transaction] = mobileDiscountedReceiptSale(withDiscount: false);
+    [$tea, $coffee] = $transaction->items()->orderBy('id')->get()->all();
+
+    BundleRule::factory()->create([
+        'tenant_id' => $cashier->tenant_id,
+        'trigger_variant_id' => $coffee->product_variant_id,
+        'partner_variant_id' => $tea->product_variant_id,
+        'bundle_price' => 22000,
+    ]);
+
+    $sale = app(TransactionService::class)->checkout([
+        'items' => [
+            ['variant_id' => $coffee->product_variant_id, 'variant_name' => 'Kopi', 'qty' => 1, 'unit_price' => 15000, 'modifiers' => []],
+            ['variant_id' => $tea->product_variant_id, 'variant_name' => 'Teh Manis', 'qty' => 1, 'unit_price' => 10000, 'modifiers' => []],
+        ],
+        'payments' => [['payment_method_id' => $transaction->payments()->value('payment_method_id'), 'amount' => 22000]],
+    ]);
+
+    Sanctum::actingAs($cashier, ['mobile:use']);
+
+    $items = collect(getJson("/api/v1/mobile/transactions/{$sale->id}/receipt")->assertOk()->json('data.items'));
+
+    expect($items->firstWhere('original_price', '15000.00')['bundle_label'])->toBeNull()
+        ->and($items->firstWhere('original_price', '10000.00'))->toMatchArray(['price' => '7000.00', 'discount_amount' => '3000.00'])
+        ->and($items->firstWhere('original_price', '10000.00')['bundle_label'])->toStartWith('Paket ');
 });

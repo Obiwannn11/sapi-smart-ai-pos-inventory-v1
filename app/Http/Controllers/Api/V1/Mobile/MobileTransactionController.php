@@ -265,6 +265,9 @@ class MobileTransactionController extends Controller
                     // pada baris tanpa jejak (penjualan offline, [BL-115]).
                     'original_price' => $item->original_unit_price,
                     'discount_amount' => $item->discount_amount,
+                    // Nama paketnya bila potongannya dari paket ([BL-103]);
+                    // dicetak menggantikan kata "Diskon".
+                    'bundle_label' => $item->bundle_label,
                     'subtotal' => $item->subtotal,
                     'notes' => $item->notes,
                     'modifiers' => $item->modifiers->map(fn ($m) => [

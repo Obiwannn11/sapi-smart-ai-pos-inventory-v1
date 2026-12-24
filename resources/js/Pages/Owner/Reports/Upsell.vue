@@ -50,6 +50,7 @@ const TYPE_LABELS = {
     // Tanpa baris ini tabelnya menampilkan kata "manual" mentah — satu-satunya
     // jenis yang owner tulis sendiri justru yang paling tidak dikenali.
     manual: 'Aturan Anda',
+    bundle: 'Paket hemat',
 };
 
 /**
@@ -118,6 +119,14 @@ const sourceColumns = computed(() => [
         href: '/owner/upsell-rules',
         accent: 'text-emerald-700',
         summary: props.sources?.manual,
+    },
+    {
+        key: 'bundle',
+        title: 'Paket hemat',
+        href: '/owner/bundle-rules',
+        accent: 'text-destructive',
+        // Toko tanpa paket tidak perlu membaca kolom yang isinya nol semua.
+        summary: props.sources?.bundle?.shown > 0 ? props.sources.bundle : null,
     },
 ].filter((column) => column.summary));
 
@@ -351,10 +360,10 @@ const showRescue = computed(
              sebelumnya adalah perbandingan yang tidak pernah terjadi. -->
         <div v-if="summary.shown > 0" class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
             <div class="px-5 py-3 border-b border-gray-100">
-                <h2 class="text-sm font-semibold text-gray-800">Otomatis vs Aturan Anda</h2>
+                <h2 class="text-sm font-semibold text-gray-800">{{ sourceColumns.length > 2 ? 'Menurut Sumber Saran' : 'Otomatis vs Aturan Anda' }}</h2>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-gray-100">
+            <div :class="['grid grid-cols-1 divide-y sm:divide-y-0 sm:divide-x divide-gray-100', sourceColumns.length > 2 ? 'sm:grid-cols-3' : 'sm:grid-cols-2']">
                 <div v-for="column in sourceColumns" :key="column.key" class="p-5">
                     <!-- Tautan, bukan keterangan: pertanyaan yang menyusul angka
                          ini selalu "di mana saya mengubahnya". -->

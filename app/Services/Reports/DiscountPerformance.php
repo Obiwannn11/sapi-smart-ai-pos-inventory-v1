@@ -2,6 +2,7 @@
 
 namespace App\Services\Reports;
 
+use App\Models\BundleRule;
 use App\Models\DiscountRule;
 use App\Models\TransactionItem;
 use App\Services\BusinessClock;
@@ -11,13 +12,15 @@ use Illuminate\Support\Collection;
 /**
  * Potongan harga satu periode, dipecah menurut ASALNYA ([BL-116] butir 3).
  *
- * Empat jenis, dan jumlah keempatnya selalu sama dengan total potongan periode
+ * Lima jenis, dan jumlah kelimanya selalu sama dengan total potongan periode
  * itu — tidak ada rupiah yang hilang karena asalnya tidak dikenali:
  *
  *   `rule` — aturan yang masih ada, satu baris per aturan.
  *   `deleted_rule` — aturannya sudah dihapus. Namanya diambil dari alasan yang
  *     beku di baris penjualan, satu baris per alasan dan barang, karena tiap
  *     aturan menyasar satu barang.
+ *   `bundle` — paket ([BL-103]), satu baris per paket. Paket yang dihapus
+ *     tetap bisa dibaca karena barisnya hanya di-soft-delete.
  *   `owner_price` — harga khusus yang diketik owner. Satu kelompok, bukan satu
  *     per alasan: alasannya teks bebas dan nyaris tidak pernah sama dua kali.
  *   `unknown` — asalnya tidak pernah tercatat: penjualan sebelum kolom
@@ -28,6 +31,8 @@ class DiscountPerformance
     public const KIND_RULE = 'rule';
 
     public const KIND_DELETED_RULE = 'deleted_rule';
+
+    public const KIND_BUNDLE = 'bundle';
 
     public const KIND_OWNER_PRICE = 'owner_price';
 
@@ -57,6 +62,8 @@ class DiscountPerformance
                 'transaction_items.discount_rule_id',
                 'transaction_items.discount_source',
                 'transaction_items.discount_reason',
+                'transaction_items.bundle_rule_id',
+                'transaction_items.bundle_label',
                 'transaction_items.product_variant_id',
                 'products.name as product_name',
                 'product_variants.name as catalog_variant_name',
@@ -69,6 +76,8 @@ class DiscountPerformance
                 'transaction_items.discount_rule_id',
                 'transaction_items.discount_source',
                 'transaction_items.discount_reason',
+                'transaction_items.bundle_rule_id',
+                'transaction_items.bundle_label',
                 'transaction_items.product_variant_id',
                 'products.name',
                 'product_variants.name',
@@ -80,9 +89,14 @@ class DiscountPerformance
             ->get()
             ->keyBy('id');
 
+        $bundles = BundleRule::withTrashed()
+            ->whereKey($rows->pluck('bundle_rule_id')->filter()->unique()->values())
+            ->get()
+            ->keyBy('id');
+
         return $rows
             ->groupBy(fn (TransactionItem $row) => $this->groupKey($row))
-            ->map(fn (Collection $group) => $this->summarize($group, $rules))
+            ->map(fn (Collection $group) => $this->summarize($group, $rules, $bundles))
             ->sortByDesc('total_given')
             ->values()
             ->all();
@@ -91,6 +105,7 @@ class DiscountPerformance
     private function kindOf(TransactionItem $row): string
     {
         return match (true) {
+            $row->discount_source === TransactionItem::DISCOUNT_SOURCE_BUNDLE => self::KIND_BUNDLE,
             $row->discount_rule_id !== null => self::KIND_RULE,
             $row->discount_source === TransactionItem::DISCOUNT_SOURCE_RULE => self::KIND_DELETED_RULE,
             $row->discount_source === TransactionItem::DISCOUNT_SOURCE_OWNER_PRICE => self::KIND_OWNER_PRICE,
@@ -104,6 +119,7 @@ class DiscountPerformance
 
         return match ($kind) {
             self::KIND_RULE => "{$kind}:{$row->discount_rule_id}",
+            self::KIND_BUNDLE => "{$kind}:{$row->bundle_rule_id}",
             self::KIND_DELETED_RULE => "{$kind}:{$row->product_variant_id}:{$row->discount_reason}",
             default => $kind,
         };
@@ -112,9 +128,10 @@ class DiscountPerformance
     /**
      * @param  Collection<int, TransactionItem>  $group
      * @param  Collection<int, DiscountRule>  $rules
+     * @param  Collection<int, BundleRule>  $bundles
      * @return array<string, mixed>
      */
-    private function summarize(Collection $group, Collection $rules): array
+    private function summarize(Collection $group, Collection $rules, Collection $bundles): array
     {
         $first = $group->first();
         $kind = $this->kindOf($first);
@@ -126,6 +143,7 @@ class DiscountPerformance
         return [
             'kind' => $kind,
             'label' => match ($kind) {
+                self::KIND_BUNDLE => $group->pluck('bundle_label')->filter()->last() ?? 'Paket yang tidak dikenali',
                 self::KIND_OWNER_PRICE => 'Harga khusus dari pemilik',
                 self::KIND_UNKNOWN => 'Asal potongan tidak tercatat',
                 default => $rule?->reason ?? $first->discount_reason ?? 'Tanpa keterangan',
@@ -141,6 +159,7 @@ class DiscountPerformance
             'status' => match ($kind) {
                 self::KIND_RULE => $rule?->statusOn(BusinessClock::now()) ?? 'Sudah dihapus',
                 self::KIND_DELETED_RULE => 'Sudah dihapus',
+                self::KIND_BUNDLE => $bundles->get($first->bundle_rule_id)?->statusOn(BusinessClock::now()) ?? 'Tidak diketahui',
                 self::KIND_OWNER_PRICE => 'Bukan aturan',
                 default => 'Tidak diketahui',
             },

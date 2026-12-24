@@ -39,7 +39,7 @@ export function useCatalogCache() {
      * must stay identical to the props. Vue refs/proxies cannot be structured-
      * cloned into IndexedDB, hence the JSON round-trip to get plain objects.
      */
-    async function saveSnapshot({ products, categories, paymentMethods, upsell = null, tax = null }) {
+    async function saveSnapshot({ products, categories, paymentMethods, upsell = null, bundles = null, tax = null, serviceCharge = null }) {
         if (!isOfflineStorageSupported()) return false;
 
         const record = {
@@ -53,11 +53,15 @@ export function useCatalogCache() {
             // dengan pajak — dan setiap penjualan offline mendarat sebagai
             // needs_review sampai seseorang menyadarinya.
             tax: tax === null ? null : toPlain(tax),
-            // Indeks saran upsell ikut menumpang snapshot ini. Ia sengaja
-            // dianggap sama umurnya dengan katalog: saran basi paling buruk
-            // hanya jadi tidak relevan, sedangkan HARGA basi akan merugikan —
-            // dan karena itu indeks ini tidak pernah membawa harga diskon.
+            // Biaya layanan dengan alasan yang sama ([BL-097]).
+            serviceCharge: serviceCharge === null ? null : toPlain(serviceCharge),
+            // Indeks saran upsell ikut menumpang snapshot ini. Saran basi
+            // paling buruk hanya jadi tidak relevan, tapi indeksnya juga
+            // mengutip harga diskon dan harga paket, dan HARGA basi merugikan.
+            // Batasnya `bundles.valid_until`: lewat itu POS menjual pada harga
+            // katalog, tanpa diskon dan tanpa paket ([BL-103] K3).
             upsell: upsell === null ? null : toPlain(upsell),
+            bundles: bundles === null ? null : toPlain(bundles),
             cachedAt: new Date().toISOString(),
         };
 

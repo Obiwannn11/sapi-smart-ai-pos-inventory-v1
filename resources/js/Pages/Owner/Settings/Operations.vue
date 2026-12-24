@@ -39,6 +39,7 @@ const form = useForm({
     upsell_pressed_stock_enabled: props.features.upsell_pressed_stock_enabled ?? true,
     upsell_upsize_enabled:        props.features.upsell_upsize_enabled ?? true,
     upsell_manual_enabled:        props.features.upsell_manual_enabled ?? true,
+    upsell_bundle_enabled:        props.features.upsell_bundle_enabled ?? true,
     order_identity_mode:   props.features.order_identity_mode ?? 'none',
     min_margin_percent:    props.features.min_margin_percent ?? 10,
     cash_payout_approval_threshold: props.features.cash_payout_approval_threshold ?? 50000,
@@ -131,6 +132,12 @@ const UPSELL_TYPES = [
         field: 'upsell_manual_enabled',
         title: 'Aturan Anda',
         detail: 'Mematikannya membungkam SELURUH aturan di halaman Aturan Saran Jual sekaligus — saklar darurat, bukan cara mengatur satu per satu.',
+    },
+    {
+        key: 'bundle',
+        field: 'upsell_bundle_enabled',
+        title: 'Paket hemat',
+        detail: 'Yang berhenti hanya kartu tawarannya. Harga paket tetap berlaku begitu kedua barangnya ada di keranjang; hentikan paketnya sendiri di halaman Paket Hemat.',
     },
 ];
 

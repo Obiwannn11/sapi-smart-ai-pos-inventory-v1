@@ -174,6 +174,7 @@ class SystemBehaviorController extends Controller
             // saat dibaca. Menolaknya berarti kehendak itu hilang begitu
             // pemilik SaaS menyalakan jenisnya kembali ([BL-099]).
             'upsell_manual_enabled' => 'boolean',
+            'upsell_bundle_enabled' => 'boolean',
             // Batas atas 90%: lantai yang menuntut margin lebih tinggi dari
             // itu membuat fitur diskonnya tidak pernah bisa menawarkan apa pun,
             // dan owner akan menyimpulkan ia rusak.

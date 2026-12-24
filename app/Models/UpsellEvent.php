@@ -33,6 +33,12 @@ class UpsellEvent extends Model
      */
     public const TYPE_MANUAL = 'manual';
 
+    /**
+     * Paket bundling berdiskon ([BL-103]). Terpisah dari `manual` supaya konversi
+     * paket — yang berbayar potongan — tidak tercampur saran yang gratis.
+     */
+    public const TYPE_BUNDLE = 'bundle';
+
     public const SURFACE_POS = 'pos';
 
     public const SURFACE_SELF_ORDER = 'self_order';
@@ -63,6 +69,8 @@ class UpsellEvent extends Model
     /** Aturan yang ditulis owner sendiri ([BL-074]). */
     public const REASON_OWNER_RULE = 'owner_rule';
 
+    public const REASON_BUNDLE_RULE = 'bundle_rule';
+
     protected $fillable = [
         'tenant_id', 'transaction_id', 'type', 'surface', 'status', 'reason',
         'trigger_variant_id', 'suggested_variant_id', 'suggested_modifier_id',
@@ -81,7 +89,7 @@ class UpsellEvent extends Model
      */
     public static function types(): array
     {
-        return [self::TYPE_ATTACH, self::TYPE_PRESSED_STOCK, self::TYPE_UPSIZE, self::TYPE_MANUAL];
+        return [self::TYPE_ATTACH, self::TYPE_PRESSED_STOCK, self::TYPE_UPSIZE, self::TYPE_MANUAL, self::TYPE_BUNDLE];
     }
 
     /**
@@ -115,6 +123,7 @@ class UpsellEvent extends Model
             self::REASON_DEAD_STOCK,
             self::REASON_PRICE_STEP,
             self::REASON_OWNER_RULE,
+            self::REASON_BUNDLE_RULE,
         ];
     }
 

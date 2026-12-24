@@ -55,6 +55,10 @@ class SyncOfflineTransactionsRequest extends FormRequest
             // ini dan menandai harga katalog yang tidak cocok lagi.
             'transactions.*.items.*.catalog_unit_price' => 'nullable|numeric|min:0',
             'transactions.*.items.*.discount_rule_id' => 'nullable|integer',
+            // Klaim paket ([BL-103]): baris yang dipotong paket, dan versi
+            // paket yang dilihat perangkat. Dinilai OfflineBundleVerifier.
+            'transactions.*.items.*.bundle_rule_id' => 'nullable|integer',
+            'transactions.*.items.*.bundle_version_id' => 'nullable|integer',
             // Harga khusus owner ([BL-018]) yang dimasukkan saat offline.
             // Wewenangnya diperiksa server, bukan dipercaya dari payload.
             'transactions.*.items.*.override_unit_price' => 'nullable|numeric|min:0',

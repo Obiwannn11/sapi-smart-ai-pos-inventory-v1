@@ -77,6 +77,9 @@ const variantSummary = (source) => {
                 <p class="text-xs text-gray-400">
                     {{ summary.items_discounted }} baris penjualan<span v-if="shareOfGross !== null"> · {{ formatShare(shareOfGross) }} dari harga normal</span>
                 </p>
+                <p v-if="Number(summary.bundle_given ?? 0) > 0" class="text-xs text-gray-400">
+                    {{ formatCurrency(summary.bundle_given) }} dari paket, {{ formatCurrency(summary.total_given - summary.bundle_given) }} potongan per barang
+                </p>
             </div>
 
             <div

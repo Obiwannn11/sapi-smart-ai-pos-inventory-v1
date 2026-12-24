@@ -442,6 +442,7 @@ Authorization: Bearer {token}
         "price": 12000,
         "original_price": 12000,
         "discount_amount": 0,
+        "bundle_label": null,
         "subtotal": 27000,
         "notes": "less ice",
         "modifiers": [
@@ -457,6 +458,7 @@ Authorization: Bearer {token}
         "price": 12000,
         "original_price": 15000,
         "discount_amount": 3000,
+        "bundle_label": null,
         "subtotal": 12000,
         "notes": null,
         "modifiers": []
@@ -477,6 +479,8 @@ Authorization: Bearer {token}
 > Contoh: Regular 2×12000 + (1500×2) = 27000
 
 > **Catatan potongan:** `price` adalah harga yang **dibayar** per unit, `original_price` harga normal saat penjualan, dan `discount_amount` potongan **per unit** (`0` bila tanpa potongan). Cetak baris berdiskon sebagai harga normal lalu potongannya — contoh: `1 x Rp 15.000 … Rp 15.000`, lalu `Diskon … -Rp 3.000`. `discount_total` adalah jumlah seluruh potongan untuk baris "Anda hemat"; ia **keterangan**, jangan dikurangkan lagi dari subtotal karena subtotal sudah bersih. `original_price` bernilai `null` pada transaksi tanpa jejak potongan (penjualan offline); cetak baris itu apa adanya tanpa baris diskon.
+
+> **Catatan paket:** `bundle_label` berisi nama paket (mis. `Paket Nasi Goreng + Teh Manis`) bila potongannya berasal dari paket, selain itu `null`. Cetak menggantikan kata "Diskon". Bila hanya sebagian unit yang masuk paket, barang yang sama terpecah jadi dua baris item.
 
 ### Error
 

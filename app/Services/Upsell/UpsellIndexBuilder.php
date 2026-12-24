@@ -5,6 +5,7 @@ namespace App\Services\Upsell;
 use App\Models\Tenant;
 use App\Models\UpsellEvent;
 use App\Services\Upsell\Strategies\AttachModifierStrategy;
+use App\Services\Upsell\Strategies\BundleStrategy;
 use App\Services\Upsell\Strategies\ManualRuleStrategy;
 use App\Services\Upsell\Strategies\PressedStockStrategy;
 use App\Services\Upsell\Strategies\UpsizeVariantStrategy;
@@ -28,14 +29,19 @@ class UpsellIndexBuilder
         private UpsizeVariantStrategy $upsizeVariant,
         private PressedStockStrategy $pressedStock,
         private ManualRuleStrategy $manualRule,
+        private BundleStrategy $bundle,
     ) {}
 
     /**
      * Indeks penuh untuk dikirim ke POS.
      *
+     * `$withBundles` mati untuk self-order: paket belum berlaku di sana, dan
+     * kartu yang menawarkannya akan menjanjikan harga yang tidak ditagih
+     * ([BL-103]).
+     *
      * @return array{by_variant: array<int, list<array<string, mixed>>>, cart_level: list<array<string, mixed>>, max_per_transaction: int, mandatory: bool, generated_at: string}
      */
-    public function build(Tenant $tenant): array
+    public function build(Tenant $tenant, bool $withBundles = true): array
     {
         $maxPerTransaction = (int) config('upsell.max_per_transaction', 2);
 
@@ -55,7 +61,7 @@ class UpsellIndexBuilder
 
         $byVariant = [];
 
-        foreach ($this->triggeredSuggestions($tenant, $sellable) as $variantId => $suggestions) {
+        foreach ($this->triggeredSuggestions($tenant, $sellable, $withBundles) as $variantId => $suggestions) {
             usort($suggestions, fn (Suggestion $a, Suggestion $b) => $b->rankScore() <=> $a->rankScore());
 
             $byVariant[$variantId] = array_map(
@@ -92,7 +98,7 @@ class UpsellIndexBuilder
      */
     public function forCart(Tenant $tenant, array $variantIds, array $accepted = [], array $rejected = []): array
     {
-        return $this->pickForCart($this->build($tenant), $variantIds, $accepted, $rejected);
+        return $this->pickForCart($this->build($tenant, withBundles: false), $variantIds, $accepted, $rejected);
     }
 
     /**
@@ -236,15 +242,16 @@ class UpsellIndexBuilder
     }
 
     /**
-     * Add-on dan naik ukuran menyentuh baris pemicunya, jadi pemicu warisan
-     * naik ukuran — yang barisnya sudah tidak ada — tidak bisa menawarkannya.
+     * Add-on dan naik ukuran menyentuh baris pemicunya, dan paket butuh barang
+     * pemicunya ada di keranjang. Jadi pemicu warisan naik ukuran — yang
+     * barisnya sudah tidak ada — tidak bisa menawarkannya.
      *
      * @param  array<string, mixed>  $suggestion
      * @param  list<int>  $variantIds
      */
     private function canTouchTriggerLine(array $suggestion, array $variantIds): bool
     {
-        return ! in_array($suggestion['type'], [UpsellEvent::TYPE_ATTACH, UpsellEvent::TYPE_UPSIZE], true)
+        return ! in_array($suggestion['type'], [UpsellEvent::TYPE_ATTACH, UpsellEvent::TYPE_UPSIZE, UpsellEvent::TYPE_BUNDLE], true)
             || in_array($suggestion['trigger_variant_id'], $variantIds, true);
     }
 
@@ -281,6 +288,11 @@ class UpsellIndexBuilder
             $variantId = $suggestion['suggested_variant_id'] ?? null;
 
             if ($variantId === null) {
+                // Kartu paket mewakili SEMUA barang di pilihannya ([BL-103]).
+                foreach ($suggestion['options'] ?? [] as $option) {
+                    $seen[$option['variant_id']] = true;
+                }
+
                 $kept[] = $suggestion;
 
                 continue;
@@ -301,7 +313,7 @@ class UpsellIndexBuilder
      * @param  \Illuminate\Database\Eloquent\Collection<int, \App\Models\ProductVariant>  $sellable
      * @return array<int, list<Suggestion>>
      */
-    private function triggeredSuggestions(Tenant $tenant, $sellable): array
+    private function triggeredSuggestions(Tenant $tenant, $sellable, bool $withBundles): array
     {
         $merged = [];
 
@@ -313,7 +325,9 @@ class UpsellIndexBuilder
             // menang bukan tempatnya di daftar ini, melainkan lantai skornya —
             // lihat ManualRuleStrategy.
             'manual' => $this->manualRule,
-        ], fn (string $type) => $this->enabled($tenant, $type), ARRAY_FILTER_USE_KEY);
+            'bundle' => $this->bundle,
+        ], fn (string $type) => $this->enabled($tenant, $type)
+            && ($withBundles || $type !== UpsellEvent::TYPE_BUNDLE), ARRAY_FILTER_USE_KEY);
 
         foreach ($strategies as $strategy) {
             foreach ($strategy->suggestFor($tenant, $sellable) as $variantId => $suggestions) {

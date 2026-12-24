@@ -21,6 +21,16 @@ import { useOfflineQueue } from '@/composables/useOfflineQueue';
 import { requestPersistentStorage } from '@/services/offlineDb';
 import { useUpsell } from '@/composables/useUpsell';
 import { applyTax } from '@/support/tax';
+import {
+    allocateBundles,
+    bundleNotes,
+    bundleSaving,
+    freeUnits,
+    pricesExpired,
+    toAllocatorLines,
+    upsellWithoutDiscounts,
+    withoutDiscounts,
+} from '@/support/bundle';
 
 const props = defineProps({
     categories: Array,
@@ -34,6 +44,8 @@ const props = defineProps({
     cashDrawer: Object,
     tenantName: { type: String, default: 'SAPI POS' },
     upsell: { type: Object, default: null },
+    // Paket yang berlaku hari ini ([BL-103]), satu grup tunda dengan katalog.
+    bundles: { type: Object, default: null },
     // Konteks pajak toko ([BL-065]). Eager, bukan ditunda: keranjang harus
     // bisa menunjukkan totalnya sejak barang pertama masuk.
     tax: { type: Object, default: null },
@@ -54,9 +66,27 @@ const { snapshot, loaded: snapshotLoaded, loadSnapshot, saveSnapshot, cachedAtLa
 
 const usingCachedCatalog = computed(() => !isOnline.value && snapshot.value !== null);
 
-const catalogProducts = computed(() =>
-    usingCachedCatalog.value ? (snapshot.value.products ?? []) : (props.products ?? [])
+/** Jam layar ini, berdetak semenit sekali — cukup untuk mendeteksi ganti hari. */
+const clock = ref(Date.now());
+
+// Harga snapshot hanya dipercaya sampai hari usahanya habis ([BL-103] K3).
+const offlinePricesExpired = computed(() =>
+    usingCachedCatalog.value && pricesExpired(snapshot.value.bundles?.valid_until, clock.value)
 );
+
+const catalogProducts = computed(() => {
+    if (!usingCachedCatalog.value) return props.products ?? [];
+
+    const products = snapshot.value.products ?? [];
+
+    return offlinePricesExpired.value ? withoutDiscounts(products) : products;
+});
+
+const bundleOffers = computed(() => {
+    if (offlinePricesExpired.value) return [];
+
+    return (usingCachedCatalog.value ? snapshot.value.bundles : props.bundles)?.offers ?? [];
+});
 const catalogCategories = computed(() =>
     usingCachedCatalog.value ? (snapshot.value.categories ?? []) : (props.categories ?? [])
 );
@@ -67,11 +97,15 @@ const catalogPaymentMethods = computed(() =>
 // Saran upsell ikut katalog — dan ikut snapshot-nya. Harganya: indeks berumur
 // sama dengan katalognya. Untuk SARAN itu pertukaran yang benar (saran basi
 // paling buruk hanya jadi tidak relevan, dan stok tetap diverifikasi ulang saat
-// masuk keranjang); untuk HARGA tidak, dan karena itu fase ini tidak menyentuh
-// harga sama sekali.
-const catalogUpsell = computed(() =>
-    usingCachedCatalog.value ? (snapshot.value.upsell ?? null) : (props.upsell ?? null)
-);
+// masuk keranjang); untuk HARGA tidak, jadi lewat hari usahanya harga diskon dan
+// paket dicabut dari indeksnya juga ([BL-103] K3).
+const catalogUpsell = computed(() => {
+    if (!usingCachedCatalog.value) return props.upsell ?? null;
+
+    const index = snapshot.value.upsell ?? null;
+
+    return offlinePricesExpired.value ? upsellWithoutDiscounts(index) : index;
+});
 
 // Konteks pajak mengikuti jalur yang sama seperti katalog: props saat online,
 // snapshot saat tidak. Bedanya dari upsell, yang basi di sini BUKAN sekadar
@@ -190,6 +224,7 @@ watch(() => props.products, (products) => {
         categories: props.categories,
         paymentMethods: props.paymentMethods,
         upsell: props.upsell,
+        bundles: props.bundles,
         tax: props.tax,
         serviceCharge: props.serviceCharge,
     });
@@ -217,6 +252,8 @@ let syncTimer = null;
 
 onMounted(() => {
     syncTimer = setInterval(() => {
+        clock.value = Date.now();
+
         if (isOnline.value) {
             flush();
 
@@ -235,7 +272,7 @@ onMounted(() => {
         // sekalian menyegarkan katalog; kalau belum, `exception` menyala dan
         // keadaannya tinggal seperti semula.
         if (navigator.onLine) {
-            router.reload({ only: ['products', 'upsell'] });
+            router.reload({ only: ['products', 'upsell', 'bundles'] });
         }
     }, SYNC_INTERVAL_MS);
 });
@@ -352,15 +389,29 @@ const filteredProducts = computed(() => {
 });
 
 // --- Cart Logic ---
-// Jumlah baris keranjang, apa adanya, sebelum pajak disentuh. Ini `$base`
+
+// Paket berlaku karena ISI keranjang, bukan karena tombol ([BL-103]): kasir yang
+// memasukkan kedua barangnya sendiri mendapat potongan yang sama dengan yang
+// menerima kartunya. Dihitung ulang tiap keranjang berubah, jadi pemicu yang
+// dihapus mencabut potongannya sendiri.
+const bundleAllocation = computed(() => allocateBundles(toAllocatorLines(cart.value), bundleOffers.value));
+
+const lineBundleSaving = (index) => bundleSaving(cart.value[index], bundleAllocation.value[index]);
+
+const cartBundleNotes = computed(() => bundleNotes(cart.value, bundleAllocation.value, bundleOffers.value, {
+    getVariantStock,
+    stockIsEstimate: usingCachedCatalog.value,
+}));
+
+// Jumlah baris keranjang sesudah paket, sebelum pajak disentuh. Ini `$base`
 // yang sama seperti yang dikembalikan processItems() di server.
 const cartBase = computed(() => {
-    return cart.value.reduce((total, item) => {
+    return cart.value.reduce((total, item, index) => {
         let itemPrice = Number(item.unit_price);
         if (item.modifiers && item.modifiers.length > 0) {
             itemPrice += item.modifiers.reduce((sum, m) => sum + Number(m.extra_price), 0);
         }
-        return total + (itemPrice * item.qty);
+        return total + (itemPrice * item.qty) - lineBundleSaving(index);
     }, 0);
 });
 
@@ -783,6 +834,7 @@ const {
 } = useUpsell(catalogUpsell, cart, {
     getVariantStock,
     getCartQtyForVariant,
+    hasFreeTrigger: (variantId) => freeUnits(cart.value, bundleAllocation.value, variantId) > 0,
     isApplied: upsellStillApplied,
 });
 
@@ -884,9 +936,16 @@ const upsellCountForLine = (item, index) => {
  *
  * Tiga jenis saran menyentuh keranjang dengan cara berbeda: add-on menempel ke
  * baris yang sudah ada, naik ukuran MENUKAR variannya, dan barang tertekan
- * menambah baris baru.
+ * menambah baris baru. Kartu paket juga menambah baris baru, untuk pilihan yang
+ * diketuk kasir.
  */
-const applyUpsell = (suggestion) => {
+const applyUpsell = (suggestion, option = null) => {
+    if (suggestion.type === 'bundle') {
+        applyBundleOption(suggestion, option);
+
+        return;
+    }
+
     if (suggestion.type === 'attach') {
         const line = cart.value.find((item) => item.variant_id === suggestion.trigger_variant_id);
         if (!line) return;
@@ -961,6 +1020,35 @@ const applyUpsell = (suggestion) => {
     if (cart.value.length === before) return;
 
     acceptUpsell(suggestion, price);
+};
+
+/**
+ * Barang pasangannya masuk pada harganya SENDIRI; potongannya dikerjakan
+ * alokator, jalur yang sama dengan kasir yang memilihnya dari katalog
+ * ([BL-103]).
+ */
+const applyBundleOption = (suggestion, option) => {
+    if (!option) return;
+
+    const before = cart.value.length;
+
+    addToCart({
+        variant_id: option.variant_id,
+        variant_name: option.variant_name,
+        unit_price: option.own_price,
+        qty: 1,
+        modifiers: [],
+        notes: '',
+    });
+
+    if (cart.value.length === before) return;
+
+    acceptUpsell({
+        ...suggestion,
+        label: option.label,
+        suggested_variant_id: option.variant_id,
+        suggested_variant_name: option.variant_name,
+    }, option.price);
 };
 
 /**
@@ -1150,6 +1238,40 @@ const cartToItems = () => cart.value.map(item => ({
     expired_confirmation_reason: item.expired_confirmation_reason ?? null,
 }));
 
+/**
+ * Baris penjualan OFFLINE: baris yang dipotong paket dipecah, karena di sini
+ * perangkatlah yang sudah menentukan harganya ([BL-103]).
+ *
+ * Jalur online tetap mengirim keranjang apa adanya — server memecahnya sendiri.
+ */
+const cartToOfflineItems = () => cartToItems().flatMap((item, index) =>
+    bundleAllocation.value[index].map((piece) => ({
+        ...item,
+        qty: piece.qty,
+        ...(piece.offer ? {
+            unit_price: piece.offer.price,
+            discount_rule_id: null,
+            bundle_rule_id: piece.offer.rule_id,
+            bundle_version_id: piece.offer.version_id,
+        } : {}),
+    }))
+);
+
+/** Isi dan total yang disetujui pelanggan, dibekukan saat uangnya diterima. */
+const captureSale = () => ({ items: cartToOfflineItems(), totalAmount: cartTotal.value });
+
+// Hari berganti saat perangkat masih putus: baris yang sudah di keranjang ikut
+// kembali ke harga katalog, supaya layar dan struknya menyebut harga yang sama.
+watch(offlinePricesExpired, (expired) => {
+    if (!expired) return;
+
+    for (const line of cart.value) {
+        const variant = findCatalogVariant(line.variant_id);
+
+        if (variant && !line.override_unit_price) line.unit_price = Number(variant.price);
+    }
+});
+
 // --- Harga khusus di bawah lantai untung ([BL-018]) ---
 
 /**
@@ -1220,12 +1342,12 @@ const clearOverride = (idx) => {
  * unavailable we must not pretend the sale was recorded, or the cashier would
  * hand over goods against a transaction that exists nowhere.
  */
-const queueOfflineSale = async (payments) => {
+const queueOfflineSale = async (payments, sale) => {
     const stored = await enqueue({
         clientUuid: getCheckoutUuid(),
-        items: cartToItems(),
+        items: sale.items,
         payments,
-        totalAmount: cartTotal.value,
+        totalAmount: sale.totalAmount,
         upsellEvents: collectUpsellEvents(),
         // Nama/meja ikut tersimpan; nomor panggil tidak bisa — urutannya milik
         // server dan perangkat offline tidak tahu sudah sampai mana.
@@ -1256,8 +1378,13 @@ const handlePayment = async (payments) => {
     if (processing.value) return;
     processing.value = true;
 
+    // Diambil SEBELUM permintaannya dikirim: begitu layar ini jatuh ke mode
+    // offline, harganya bisa beralih ke snapshot — sementara yang sudah dibayar
+    // pelanggan adalah angka yang tadi.
+    const sale = captureSale();
+
     if (!isOnline.value) {
-        await queueOfflineSale(payments);
+        await queueOfflineSale(payments, sale);
         processing.value = false;
 
         return;
@@ -1296,7 +1423,7 @@ const handlePayment = async (payments) => {
             if (Object.keys(errors ?? {}).length > 0) return;
 
             markOffline();
-            await queueOfflineSale(payments);
+            await queueOfflineSale(payments, sale);
         },
         onFinish: () => {
             processing.value = false;
@@ -1683,6 +1810,8 @@ onUnmounted(() => {
                             :upsell-count="upsellCountForLine(item, idx)"
                             :upsell-active="activeUpsellLineIndex === idx"
                             :sells-expired="lineSellsExpired(item)"
+                            :bundle-saving="lineBundleSaving(idx)"
+                            :bundle-notes="cartBundleNotes[idx]"
                             @update-qty="updateCartQty"
                             @update-notes="updateCartNotes"
                             @edit="requestEditCartItem"

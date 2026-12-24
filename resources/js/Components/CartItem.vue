@@ -36,6 +36,12 @@ const props = defineProps({
      * di sini: baris tidak tahu isi baris lain dengan varian yang sama.
      */
     sellsExpired: { type: Boolean, default: false },
+    /**
+     * Potongan paket pada baris ini ([BL-103]) dan kalimat yang menerangkannya.
+     * Dihitung POS: paket bergantung pada isi baris lain.
+     */
+    bundleSaving: { type: Number, default: 0 },
+    bundleNotes: { type: Array, default: () => [] },
 });
 
 const emit = defineEmits(['updateQty', 'remove', 'updateNotes', 'edit', 'specialPrice', 'clearSpecialPrice']);
@@ -65,6 +71,12 @@ const ACTION_IDLE = 'border-gray-200 bg-gray-50 text-gray-500';
  * sebagai tombol kelas dua, padahal justru inilah yang paling sering ditekan.
  */
 const QTY_BUTTON = 'h-8 w-8 pointer-coarse:h-10 pointer-coarse:w-10 flex items-center justify-center rounded-md border border-gray-300 bg-white text-gray-600 transition hover:bg-gray-100 active:scale-90 active:bg-gray-200';
+
+const BUNDLE_NOTE_TONES = {
+    applied: 'border-success/30 bg-success/5 font-medium text-success',
+    info: 'border-gray-200 bg-gray-50 text-gray-600',
+    warning: 'border-warning/30 bg-warning/10 text-warning-foreground',
+};
 
 const QTY_ICON = 'h-3 w-3 pointer-coarse:h-4 pointer-coarse:w-4';
 
@@ -170,7 +182,7 @@ const subtotal = () => {
     if (props.item.modifiers && props.item.modifiers.length > 0) {
         price += props.item.modifiers.reduce((sum, m) => sum + Number(m.extra_price), 0);
     }
-    return price * props.item.qty;
+    return price * props.item.qty - props.bundleSaving;
 };
 </script>
 
@@ -343,6 +355,20 @@ const subtotal = () => {
                 Kedaluwarsa: {{ item.expired_confirmation_reason }}
             </span>
         </div>
+
+        <!-- Paket ([BL-103]): yang dipakai, dan kenapa sisanya harga normal. -->
+        <ul v-if="bundleNotes.length > 0" class="mt-2 space-y-1">
+            <li
+                v-for="note in bundleNotes"
+                :key="note.text"
+                :class="[
+                    'rounded-md border px-2 py-1 text-[11px]',
+                    BUNDLE_NOTE_TONES[note.tone],
+                ]"
+            >
+                {{ note.text }}
+            </li>
+        </ul>
 
         <!-- Qty + Subtotal -->
         <div class="flex items-center justify-between mt-3">

@@ -137,6 +137,7 @@ const sidebarGroups = [
             { name: 'Saran Jual', href: '/owner/reports/upsell', icon: 'sparkles', perm: 'reports' },
             { name: 'Aturan Saran Jual', href: '/owner/upsell-rules', icon: 'adjustments', ownerOnly: true },
             { name: 'Aturan Diskon', href: '/owner/discount-rules', icon: 'tag', ownerOnly: true },
+            { name: 'Paket Hemat', href: '/owner/bundle-rules', icon: 'cube', ownerOnly: true },
         ],
     },
     {
