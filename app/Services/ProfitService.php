@@ -98,13 +98,12 @@ class ProfitService
     /**
      * Profit per varian produk (untuk saran diskon).
      *
-     * Dikelompokkan per PRODUK dan varian sekaligus. `variant_name` yang
-     * terdenormalisasi hanya menyimpan nama variannya — "Hot", "Single",
-     * "Plain" — dan nama itu dipakai ulang oleh produk yang berbeda;
-     * mengelompokkan padanya saja melebur margin Cafe Latte "Hot" dengan Kopi
-     * Susu "Hot" ke dalam satu baris yang tidak mewakili barang mana pun.
-     * Nama produknya sudah ada di join yang memang sudah dilakukan untuk
-     * `cost_price`, jadi yang perlu ditambahkan cuma satu tabel lagi.
+     * Dikelompokkan per ID varian, dengan nama dari katalog. Nama varian —
+     * "Hot", "Single", "Plain" — dipakai ulang oleh produk yang berbeda, jadi
+     * mengelompokkan padanya melebur margin Cafe Latte "Hot" dengan Kopi Susu
+     * "Hot". `transaction_items.variant_name` juga tidak bisa dipakai: ia teks
+     * struk yang bentuknya beda per jalur ("Plain" dan "Croissant - Plain"),
+     * sehingga satu varian terpecah jadi dua baris ([BL-117]).
      *
      * **Pajak per baris tidak disimpan** — hanya per transaksi. Padahal arti
      * `transaction_items.subtotal` berbeda antar mode: di exclusive ia sudah
@@ -136,7 +135,7 @@ class ProfitService
                 $q->where('status', Transaction::STATUS_COMPLETED)
                     ->whereEffectiveBetween($from, $to);
             })
-            ->selectRaw('products.name as product_name, transaction_items.variant_name')
+            ->selectRaw('products.name as product_name, product_variants.name as variant_name')
             ->selectRaw('SUM(transaction_items.qty) as qty')
             ->selectRaw('SUM(transaction_items.subtotal) as revenue')
             ->selectRaw(
@@ -145,7 +144,7 @@ class ProfitService
                 [Tenant::TAX_MODE_INCLUSIVE]
             )
             ->selectRaw('SUM(transaction_items.qty * product_variants.cost_price) as cogs')
-            ->groupBy('products.name', 'transaction_items.variant_name')
+            ->groupBy('products.id', 'products.name', 'product_variants.id', 'product_variants.name')
             ->orderByDesc('qty')
             ->get()
             ->map(function ($row) {
