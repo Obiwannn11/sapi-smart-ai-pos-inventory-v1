@@ -1,9 +1,16 @@
 <?php
 
+use App\Models\Product;
+use App\Models\ProductVariant;
+use App\Models\Tenant;
+use App\Models\UpsellRule;
+use App\Models\User;
 use App\Services\Upsell\Suggestion;
+use App\Services\Upsell\UpsellIndexBuilder;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Str;
+use Laravel\Sanctum\Sanctum;
 
 /**
  * Saran jual tidak boleh beranak-pinak, dan batasnya adalah batas TAWARAN.
@@ -15,9 +22,10 @@ use Illuminate\Support\Str;
  * saran yang sedang MENUNGGU; yang sudah dijawab keluar dari daftar dan
  * slotnya langsung terisi lagi.
  *
- * Pemilihannya terjadi di `resources/js/composables/useUpsell.js`, bukan di
- * server, jadi test ini menjalankan composable itu sungguhan lewat node.
- * Menggrep sumbernya hanya membuktikan sebuah nama fungsi masih ada.
+ * Kasir memilih di `resources/js/composables/useUpsell.js`, self-order di
+ * `UpsellIndexBuilder::pickForCart()` ([BL-114]). Tiap skenario dijalankan di
+ * keduanya — composable-nya sungguhan lewat node — dan hasilnya harus sama,
+ * supaya dua salinan aturan ini tidak menyimpang diam-diam.
  */
 const SINGLE = 1;
 const DOUBLE = 2;
@@ -46,11 +54,66 @@ function chainSuggestion(string $type, int $trigger, int $target, int $score): a
 }
 
 /**
- * Jalankan satu skenario keranjang di composable kasir.
+ * Jalankan skenario yang sama di server, dari sudut klien self-order: tiap
+ * langkah mengubah keranjang dan daftar jawaban, lalu saran diminta ulang.
+ *
+ * `accepted` sengaja tidak dibersihkan saat barangnya dihapus — klien yang lupa
+ * melakukannya tetap harus mendapat hasil yang sama dengan kasir.
+ *
+ * @param  array<string, mixed>  $index
+ * @param  list<int>  $cart
+ * @param  list<array<string, string|int>>  $steps
+ * @return list<list<string>>
+ */
+function runServerUpsellScenario(array $index, array $cart, array $steps): array
+{
+    $builder = (new ReflectionClass(UpsellIndexBuilder::class))->newInstanceWithoutConstructor();
+    $byKey = collect($index['by_variant'])->flatten(1)->keyBy('key');
+    $accepted = [];
+    $rejected = [];
+
+    $pending = function () use ($builder, $index, &$cart, &$accepted, &$rejected): array {
+        return array_column(
+            $builder->pickForCart($index, array_values($cart), array_values($accepted), $rejected),
+            'key',
+        );
+    };
+
+    $snapshots = [$pending()];
+
+    foreach ($steps as $step) {
+        $action = array_key_first($step);
+        $suggestion = $byKey[$step[$action]] ?? null;
+
+        if ($action === 'remove') {
+            $cart = array_diff($cart, [$step[$action]]);
+        } elseif ($action === 'reject') {
+            $rejected[] = $suggestion;
+        } elseif ($action === 'accept') {
+            $accepted[$suggestion['key']] = $suggestion;
+            $cart = $suggestion['type'] === 'upsize'
+                ? array_map(fn (int $id) => $id === $suggestion['trigger_variant_id'] ? $suggestion['suggested_variant_id'] : $id, $cart)
+                : [...$cart, $suggestion['suggested_variant_id']];
+        } else {
+            unset($accepted[$suggestion['key']]);
+            $cart = $suggestion['type'] === 'upsize'
+                ? array_map(fn (int $id) => $id === $suggestion['suggested_variant_id'] ? $suggestion['trigger_variant_id'] : $id, $cart)
+                : array_diff($cart, [$suggestion['suggested_variant_id']]);
+        }
+
+        $snapshots[] = $pending();
+    }
+
+    return $snapshots;
+}
+
+/**
+ * Jalankan satu skenario keranjang di composable kasir DAN di server, lalu
+ * pastikan keduanya menawarkan hal yang sama di setiap langkah.
  *
  * @param  array<int, list<array<string, mixed>>>  $byVariant
  * @param  list<int>  $cart
- * @param  list<array{accept?: string, reject?: string, retract?: string}>  $steps
+ * @param  list<array{accept?: string, reject?: string, retract?: string, remove?: int}>  $steps
  * @return list<list<string>> kunci saran yang menunggu: sebelum langkah pertama, lalu sesudah tiap langkah
  */
 function runUpsellScenario(array $byVariant, array $cart, array $steps, int $max = 3): array
@@ -97,6 +160,14 @@ function runUpsellScenario(array $byVariant, array $cart, array $steps, int $max
         // Menyentuh keranjang seperti `applyUpsell`/`undoUpsell` di POS.vue.
         for (const step of scenario.steps) {
             const [action, key] = Object.entries(step)[0];
+
+            if (action === 'remove') {
+                cart.value.splice(cart.value.findIndex((line) => line.variant_id === key), 1);
+                await nextTick();
+                snapshots.push(pending());
+                continue;
+            }
+
             const source = action === 'retract' ? upsell.accepted.value : upsell.suggestions.value;
             const suggestion = source.find((item) => item.key === key);
 
@@ -152,7 +223,15 @@ function runUpsellScenario(array $byVariant, array $cart, array $steps, int $max
 
     expect($result->successful())->toBeTrue($result->errorOutput());
 
-    return json_decode($result->output(), true);
+    $snapshots = json_decode($result->output(), true);
+
+    expect(runServerUpsellScenario([
+        'max_per_transaction' => $max,
+        'cart_level' => [],
+        'by_variant' => $byVariant,
+    ], $cart, $steps))->toBe($snapshots, 'Server dan composable kasir menawarkan hal yang berbeda.');
+
+    return $snapshots;
 }
 
 test('barang yang masuk dari saran tidak memicu saran baru', function () {
@@ -236,4 +315,120 @@ test('saran yang ditarik kembali mengembalikan jatahnya', function () {
     // Salah pencet bukan tawaran yang terjadi ([BL-092]); jatahnya kembali,
     // dan saran yang sama menunggu keputusan lagi.
     expect($snapshots)->toBe([[$croissant], [], [$croissant]]);
+});
+
+test('saran diterima yang barangnya dihapus dari keranjang tidak lagi menentukan apa pun', function () {
+    $croissant = Suggestion::keyFor('manual', SINGLE, CROISSANT);
+    $upsize = Suggestion::keyFor('upsize', SINGLE, DOUBLE);
+    $juice = Suggestion::keyFor('manual', BAGEL, JUICE);
+
+    $snapshots = runUpsellScenario([
+        SINGLE => [
+            chainSuggestion('manual', SINGLE, CROISSANT, 60),
+            chainSuggestion('upsize', SINGLE, DOUBLE, 40),
+        ],
+        BAGEL => [chainSuggestion('manual', BAGEL, JUICE, 50)],
+    ], [SINGLE, BAGEL], [
+        ['accept' => $upsize],
+        ['remove' => DOUBLE],
+    ]);
+
+    // Kopinya sudah tidak dipesan, jadi Croissant "untuk Espresso" ikut hilang.
+    expect($snapshots)->toBe([
+        [$croissant, $juice, $upsize],
+        [$croissant, $juice],
+        [$juice],
+    ]);
+});
+
+// ── Kontrak POST /api/v1/upsell/suggestions ─────────────────────────────────
+
+/**
+ * Espresso → Croissant → Cookie sebagai aturan owner, siap diminta lewat API.
+ *
+ * @return array{espresso: int, croissant: int, cookie: int}
+ */
+function seedChainForApi(int $maxPerTransaction = 3): array
+{
+    config([
+        'upsell.max_per_transaction' => $maxPerTransaction,
+        // Varian yang belum pernah terjual terbaca sebagai stok mati, dan
+        // sarannya mengaburkan rantai yang diuji di sini.
+        'upsell.types.pressed_stock' => false,
+    ]);
+
+    $tenant = Tenant::factory()->create(['self_order_enabled' => true]);
+    $ids = [];
+
+    foreach (['espresso', 'croissant', 'cookie'] as $name) {
+        $ids[$name] = ProductVariant::factory()->create([
+            'product_id' => Product::factory()->create(['tenant_id' => $tenant->id])->id,
+            'stock' => 50,
+            'expiry_date' => null,
+        ])->id;
+    }
+
+    foreach ([['espresso', 'croissant'], ['croissant', 'cookie']] as [$trigger, $suggested]) {
+        UpsellRule::factory()->create([
+            'tenant_id' => $tenant->id,
+            'trigger_variant_id' => $ids[$trigger],
+            'suggested_variant_id' => $ids[$suggested],
+        ]);
+    }
+
+    Sanctum::actingAs(
+        User::factory()->create(['tenant_id' => $tenant->id, 'role' => 'cashier']),
+        ['self-order:use'],
+    );
+
+    return $ids;
+}
+
+test('endpoint tidak menawarkan saran dari barang yang diterima lewat saran', function () {
+    $ids = seedChainForApi();
+    $cart = [$ids['espresso'], $ids['croissant']];
+
+    // Klien lama tidak mengirim jawaban apa pun dan tetap mendapat perilaku lama.
+    $legacy = $this->postJson('/api/v1/upsell/suggestions', ['variant_ids' => $cart])->assertOk();
+    expect(array_column($legacy->json('suggestions'), 'suggested_variant_id'))->toBe([$ids['cookie']]);
+
+    // Id berupa string harus dikenali sama seperti angka.
+    $this->postJson('/api/v1/upsell/suggestions', [
+        'variant_ids' => $cart,
+        'accepted' => [[
+            'type' => 'manual',
+            'trigger_variant_id' => (string) $ids['espresso'],
+            'suggested_variant_id' => (string) $ids['croissant'],
+        ]],
+    ])->assertOk()->assertJsonPath('suggestions', []);
+});
+
+test('endpoint tidak menawarkan ulang saran yang ditolak dan menghitungnya ke dalam batas', function () {
+    $ids = seedChainForApi(maxPerTransaction: 1);
+
+    $offered = $this->postJson('/api/v1/upsell/suggestions', [
+        'variant_ids' => [$ids['espresso']],
+    ])->assertOk()->assertJsonCount(1, 'suggestions')->json('suggestions.0');
+
+    // Objek saran dari respons bisa dikirim balik apa adanya.
+    $this->postJson('/api/v1/upsell/suggestions', [
+        'variant_ids' => [$ids['espresso']],
+        'rejected' => [$offered],
+    ])->assertOk()->assertJsonPath('suggestions', []);
+
+    config(['upsell.max_per_transaction' => 3]);
+
+    $this->postJson('/api/v1/upsell/suggestions', [
+        'variant_ids' => [$ids['espresso']],
+        'rejected' => [$offered],
+    ])->assertOk()->assertJsonPath('suggestions', []);
+});
+
+test('endpoint menolak jawaban dengan jenis saran yang tidak dikenal', function () {
+    $ids = seedChainForApi();
+
+    $this->postJson('/api/v1/upsell/suggestions', [
+        'variant_ids' => [$ids['espresso']],
+        'accepted' => [['type' => 'ngarang']],
+    ])->assertUnprocessable()->assertJsonValidationErrors('accepted.0.type');
 });

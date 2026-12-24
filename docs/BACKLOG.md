@@ -137,28 +137,6 @@ lalu baca hanya potongan barisnya. Status entri yang sudah selesai bisa dijawab 
   3. **Jangan menjumlahkan potongan dari `transactions`.** Tabel itu tidak punya kolom potongan, dan tidak boleh diberi satu: potongan terjadi PER BARIS, dan total transaksi yang membawa ringkasannya sendiri akan berselisih dengan jumlah barisnya suatu hari — cacat yang persis sudah terjadi di `[BL-113]`.
 - **Ketergantungan, dan ia sudah tertutup:** angka di entri ini pernah **kurang catat sebesar potongan yang terjadi saat offline**, karena jalur sinkron tidak menulis `discount_amount`. `[BL-115]` menutupnya pada hari yang sama (2026-09-16), jadi potongan offline kini ikut terhitung. Yang tetap di luar hanyalah baris offline yang **tersinkron sebelum** entri itu — `[BL-115]` melarang mengisinya ulang dari harga katalog hari ini, dan larangan itu berlaku di sini juga.
 
-### [BL-114] Saran Jual Self-Order Masih Beranak-Pinak — Endpoint Tidak Tahu Varian Mana yang Datang dari Saran
-- **Ditemukan:** 2026-09-16
-- **Sumber:** Sisa `[HOTFIX] Saran Jual Berhenti Beranak-Pinak — Barang dari Saran Tidak Memicu Saran Baru, dan Batas Per Transaksi Menghitung Tawaran yang Sudah Dijawab` di `docs/CHANGELOG.md`. Pemilik memutuskan 2026-09-16: jalur kasir diselesaikan dulu, self-order dicatat untuk nanti
-- **Status:** Open
-- **Prioritas:** Medium — cacatnya sama persis dengan yang sudah ditutup di kasir; yang menahan hanya kontrak API
-- **Area Terdampak:**
-  - `app/Http/Controllers/Api/V1/ApiUpsellController.php` — request hanya membawa `variant_ids`
-  - `app/Services/Upsell/UpsellIndexBuilder.php` — `rankForCart()` menjadikan SEMUA `$variantIds` pemicu; `pickForCart()` memotong `max_per_transaction` per panggilan, bukan per transaksi
-  - `resources/js/composables/useUpsell.js` — `triggerVariantIds` dan `remainingSlots`, aturan yang harus dicerminkan server
-  - `tests/Feature/Upsell/UpsellChainLimitTest.php` — skenario kasirnya sudah ada dan bisa dipakai ulang untuk sisi server
-- **Deskripsi:** Dua cacat yang sudah ditutup di kasir masih hidup di `POST /api/v1/upsell/suggestions`:
-  1. **Varian yang masuk karena saran ikut jadi pemicu.** Klien mengirim ulang keranjangnya sesudah pelanggan menerima Croissant, dan Croissant itu menawarkan Cookie. Double hasil naik ukuran menawarkan Triple.
-  2. **Batasnya per panggilan.** Klien yang memanggil ulang sesudah tiap perubahan keranjang mendapat tiga slot baru setiap kali, berapa pun tawaran yang sudah dijawab pelanggan.
-  Prioritas diskon **sudah** berlaku di jalur ini, karena urutannya dibawa `score` dari server.
-- **Kenapa tidak diperbaiki bersama kasir:** server tidak punya informasinya. Mana yang dipilih pelanggan sendiri dan berapa tawaran yang sudah dijawab hanya diketahui klien.
-- **Usulan Perbaikan:**
-  1. Tambah parameter **opsional** ke request: saran yang diterima (`type`, `trigger_variant_id`, `suggested_variant_id`) dan jumlah tawaran yang sudah dijawab. Opsional supaya klien lama tetap jalan dengan perilaku lama.
-  2. Teruskan keduanya ke `rankForCart()`/`pickForCart()` sebagai argumen, dengan aturan yang sama persis dengan `useUpsell.js`: pemicu = varian pilihan pelanggan ditambah varian asal naik ukuran; jatah = batas − diterima − ditolak. Pratinjau owner memanggil tanpa argumen itu dan tidak berubah.
-  3. Satu test yang menjalankan skenario yang sama di server dan di composable, supaya keduanya tidak menyimpang diam-diam.
-  4. Perbarui dokumentasi API mobile.
-- **Yang JANGAN dilakukan:** jangan menebak "varian dari saran" di server dari aturan yang ada (mis. "Croissant disarankan oleh Espresso yang juga di keranjang, jadi pasti hasil saran"). Pelanggan bisa memilih Croissant sendiri, dan tebakan itu membungkam saran untuk pesanan yang sah.
-
 ### [BL-118] Kunci API Gemini Bisa Ikut Tersimpan di Pesan Galat, dan Model Gemini Bawaannya Sudah Dipensiunkan
 - **Ditemukan:** 2026-12-24 (temuan ikutan `[BL-106]`)
 - **Sumber:** Pembacaan `GeminiProvider` dan halaman deprecation Gemini API; belum direproduksi terhadap API sungguhan
@@ -290,7 +268,7 @@ lalu baca hanya potongan barisnya. Status entri yang sudah selesai bisa dijawab 
   5. **Formulir aturan bundel memperingatkan, bukan menjepit** (keputusan 2, diubah 2026-09-16). Pratinjau lantai di `resources/js/Pages/Owner/DiscountRules/Index.vue` sudah menghitung lantai dan penanda "Tertahan lantai" sebelum simpan; formulir bundel memakai perhitungan yang sama, tapi hasilnya peringatan yang harus dikonfirmasi, bukan harga yang dinaikkan diam-diam. **Harga modal yang naik sesudah aturannya disimpan — diputuskan pemilik 2026-09-16:** aturan menyimpan lantai yang berlaku saat disetujui. Begitu lantai hari ini melewati angka itu, sehingga paket yang dulu di atas lantai kini di bawahnya tanpa pernah melewati peringatan, paket **berhenti berlaku di bawah lantai** (dijepit ke lantai hari ini) sampai owner mengonfirmasi ulang dari daftar aturannya. Daftar aturan menandai paket seperti itu terang-terangan, supaya owner tidak mengira paketnya sedang berjalan dengan harga yang ia tulis.
   6. **Laporan memisahkan potongan paket dari diskon per barang.** "Berapa yang dikorbankan untuk paket bulan ini" dan "berapa untuk menghabiskan stok" adalah dua pertanyaan dengan dua pemilik jawaban.
 - **Persiapan sebelum butir 2 — diperiksa terhadap kode 2026-09-16:**
-  1. ~~**Tunggu perbaikan rantai saran mendarat lebih dulu.**~~ **Sudah mendarat 2026-09-16** (`93a7a4b` rantai saran + batas per transaksi, `282ed22` saran berdiskon didahulukan dalam kelompoknya). Sisanya untuk self-order tetap terbuka sebagai `[BL-114]`. Bundel kini dikerjakan di atas `HEAD`, bukan di atas pohon kerja orang lain.
+  1. ~~**Tunggu perbaikan rantai saran mendarat lebih dulu.**~~ **Sudah mendarat 2026-09-16** (`93a7a4b` rantai saran + batas per transaksi, `282ed22` saran berdiskon didahulukan dalam kelompoknya). Sisanya untuk self-order selesai 2026-12-24 (`[BL-114]`). Bundel kini dikerjakan di atas `HEAD`, bukan di atas pohon kerja orang lain.
   2. **Struk hari ini tidak menampilkan potongan apa pun — dikerjakan PALING DULU (keputusan pemilik 2026-09-16, butir 2a).** `resources/js/Components/ReceiptModal.vue` dan `resources/js/services/escpos.js` tidak menyebut `discount_amount`, `original_unit_price`, atau kata diskon/potongan sama sekali; diskon `[BL-018]` pun hanya terlihat sebagai harga satuan yang lebih kecil. Keputusan 2 ("tercetak di struk sebagai paket") karena itu butuh baris potongan di struk lebih dulu, dan pekerjaan itu sekaligus menolong diskon per barang yang sudah ada. Struk offline dicetak dari data perangkat, jadi datanya harus tersedia di keranjang tanpa bertanya ke server.
   3. **Sinkronisasi offline akan menandai harga paket sebagai anomali — dan jalur offline punya kelemahan yang lebih dalam dari itu.** Lihat bagian "Kelemahan jalur offline" di bawah.
   4. **Pajak dan service charge tidak butuh keputusan baru.** `TaxCalculator` menghitung dari total baris SESUDAH harga server diselesaikan, jadi potongan paket menurunkan dasar pajak dengan cara yang sama seperti diskon per barang.
@@ -711,6 +689,7 @@ Isi lengkap entri yang sudah selesai dipindahkan ke **`docs/BACKLOG-ARCHIVE.md`*
 
 | ID | Judul | Selesai | Entri penutup di `docs/CHANGELOG.md` |
 |---|---|---|---|
+| `BL-114` | Saran jual self-order masih beranak-pinak — endpoint tidak tahu varian mana yang datang dari saran | 2026-12-24 (request menerima `accepted` dan `rejected` opsional; klien yang tidak mengirimnya tetap berperilaku lama) | `[HOTFIX] Saran Jual Self-Order Berhenti Beranak-Pinak — API Menerima Jawaban Pelanggan atas Saran Sebelumnya (BL-114)` |
 | `BL-106` | Harness AI hanya bisa bicara — belum bisa melihat lampiran, dan belum punya tempat menaruh usulan | 2026-12-24 (fondasi tanpa layar: keempat provider menerima gambar dan membalas JSON berskema; tabel percakapan, usulan, dan tautan ke baris yang tertulis. Belum ada pemanggil di aplikasi, dan kuota belum dihitung — keduanya milik `[BL-107]`. Voice note tidak dikerjakan) | `[ADDITION] AI Bisa Membaca Foto dan Menyimpan Usulan yang Menunggu Keputusan Manusia (BL-106)` |
 | `BL-117` | Nama varian di baris penjualan berbeda tergantung jalurnya — satu varian terbaca dua baris oleh AI | 2026-12-24 (laba per produk dan produk terlaris AI dikelompokkan per id varian; edit transaksi mempertahankan nama yang tercetak. Usulan menulis nama varian saja dari server ditolak: struk dan papan dapur menampilkan kolom itu apa adanya) | `[HOTFIX] Satu Varian Berhenti Terbaca Dua Baris oleh AI, dan Edit Transaksi Berhenti Mengganti Nama Barang di Struk (BL-117)` |
 | `BL-113` | Seeder demo menulis transaksi tanpa `subtotal_amount` — laba dua tenant demo terbaca rugi | 2026-12-24 (kedua seeder menulis komponen uangnya, dua test penjaga, dan 1.019 baris lokal diperbaiki sekali jalan tanpa migrasi; temuan ikutannya jadi `[BL-117]`) | `[HOTFIX] Seeder Demo Menulis Subtotal Penjualannya — Toko Demo yang Sehat Berhenti Terbaca Rugi (BL-113)` |

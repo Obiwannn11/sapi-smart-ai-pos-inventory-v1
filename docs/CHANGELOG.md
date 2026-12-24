@@ -61,6 +61,7 @@ Satu baris per entri, urut dari terbaru — sama dengan urutan isinya di bawah. 
 
 | Tanggal | Tipe | Area | Judul |
 |---|---|---|---|
+| 2026-12-24 | HOTFIX | Self-Order / Upsell | Saran Jual Self-Order Berhenti Beranak-Pinak — API Menerima Jawaban Pelanggan atas Saran Sebelumnya (BL-114) |
 | 2026-12-24 | ADDITION | AI | AI Bisa Membaca Foto dan Menyimpan Usulan yang Menunggu Keputusan Manusia (BL-106) |
 | 2026-12-24 | HOTFIX | AI / Kasir | Satu Varian Berhenti Terbaca Dua Baris oleh AI, dan Edit Transaksi Berhenti Mengganti Nama Barang di Struk (BL-117) |
 | 2026-12-24 | HOTFIX | Data Demo | Seeder Demo Menulis Subtotal Penjualannya — Toko Demo yang Sehat Berhenti Terbaca Rugi (BL-113) |
@@ -331,6 +332,26 @@ Satu baris per entri, urut dari terbaru — sama dengan urutan isinya di bawah. 
 - **Catatan Migrasi:** `php artisan migrate` — empat tabel baru, tidak ada tabel lama yang diubah.
 
 ---
+
+### [HOTFIX] Saran Jual Self-Order Berhenti Beranak-Pinak — API Menerima Jawaban Pelanggan atas Saran Sebelumnya (BL-114)
+
+- **Tanggal:** 2026-12-24
+- **Tipe:** HOTFIX
+- **Area:** Self-Order / Upsell
+- **Fase Terkait:** Di Luar Fase — menutup `[BL-114]`
+- **Breaking Change:** Tidak. `accepted` dan `rejected` opsional; klien yang tidak mengirimnya mendapat perilaku lama, **termasuk cacatnya**. Klien self-order yang ada harus mulai mengirim keduanya supaya perbaikan ini terasa.
+- **Deskripsi:** `POST /api/v1/upsell/suggestions` kini menerima saran yang sudah diterima dan ditolak pelanggan, lalu memakai aturan yang sama dengan `useUpsell.js`:
+  - Pemicu hanya varian pilihan pelanggan, ditambah varian asal naik ukuran.
+  - Jatah = `max_per_transaction` − diterima − ditolak, dan saran yang sudah dijawab tidak ditawarkan ulang.
+  - Penerimaan yang barangnya sudah tidak ada di keranjang diabaikan dan jatahnya kembali, seperti `isApplied` di kasir.
+- **Keputusan yang perlu diingat:** usulan awal meminta klien mengirim **jumlah** tawaran yang sudah dijawab. Diganti menjadi daftar `rejected`, karena dengan jumlah saja server tidak tahu saran mana yang ditolak dan akan menawarkannya lagi.
+- **Batas yang tersisa:** request tidak memuat modifier. Add-on yang diterima lalu dicopot pelanggan tetap memakan jatah selama barisnya ada, kecuali klien membuangnya dari `accepted`.
+- **Penjaga:** `UpsellChainLimitTest` menjalankan setiap skenario di composable kasir dan di server, lalu menuntut hasil yang sama di tiap langkah.
+- **File Terdampak:**
+  - `app/Http/Controllers/Api/V1/ApiUpsellController.php` — validasi dan normalisasi `accepted`/`rejected`
+  - `app/Services/Upsell/UpsellIndexBuilder.php` — `forCart()`, `pickForCart()`, `rankForCart()`; pratinjau owner memanggil tanpa argumen baru dan tidak berubah
+  - `resources/docs/developer/self-order.md` — endpoint ini sebelumnya belum terdokumentasi sama sekali
+  - `tests/Feature/Upsell/UpsellChainLimitTest.php` — pembanding server dan empat test baru
 
 ### [HOTFIX] Satu Varian Berhenti Terbaca Dua Baris oleh AI, dan Edit Transaksi Berhenti Mengganti Nama Barang di Struk (BL-117)
 

@@ -21,6 +21,42 @@ Mengembalikan produk beserta varian, harga, dan modifier yang tersedia. Inilah y
 
 Produk yang dinonaktifkan tidak ikut terkirim, jadi Anda tidak perlu menyaringnya sendiri.
 
+## Meminta saran jual
+
+```http
+POST /api/v1/upsell/suggestions
+```
+
+Dibatasi **120 permintaan per menit**. Kirim isi keranjang, dan server mengembalikan barang yang layak ditawarkan, sudah terurut dari yang paling penting.
+
+```json
+{
+  "variant_ids": [12, 40],
+  "accepted": [
+    { "type": "manual", "trigger_variant_id": 12, "suggested_variant_id": 40, "suggested_modifier_id": null }
+  ],
+  "rejected": [
+    { "type": "upsize", "trigger_variant_id": 12, "suggested_variant_id": 13, "suggested_modifier_id": null }
+  ]
+}
+```
+
+| Field | Wajib | Keterangan |
+|---|---|---|
+| `variant_ids` | Ya | Seluruh varian di keranjang saat ini, termasuk yang masuk lewat saran. Maksimal 50 |
+| `accepted` | Tidak | Saran yang sudah diterima pembeli di keranjang ini. Maksimal 20 |
+| `rejected` | Tidak | Saran yang sudah ditolak pembeli di keranjang ini. Maksimal 20 |
+
+Isi `accepted` dan `rejected` adalah objek saran dari respons sebelumnya. Anda boleh mengirimnya kembali utuh; server hanya membaca empat field di contoh.
+
+**Kirim keduanya setiap kali meminta saran lagi.** Dengan begitu:
+
+- Barang yang masuk lewat saran tidak memancing saran baru.
+- Saran yang sudah ditolak tidak ditawarkan lagi.
+- Batas tawaran per transaksi menghitung yang sudah dijawab. Bila jatahnya habis, `suggestions` kosong.
+
+Tanpa keduanya, server menganggap semua isi keranjang dipilih pembeli sendiri dan batasnya dihitung ulang di setiap permintaan. Kosongkan keduanya saat pembeli memulai keranjang baru. Untuk naik ukuran yang diterima, ganti varian lama dengan yang baru di `variant_ids`.
+
 ## Membuat pesanan
 
 ```http

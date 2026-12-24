@@ -3,6 +3,7 @@
 namespace App\Services\Upsell;
 
 use App\Models\Tenant;
+use App\Models\UpsellEvent;
 use App\Services\Upsell\Strategies\AttachModifierStrategy;
 use App\Services\Upsell\Strategies\ManualRuleStrategy;
 use App\Services\Upsell\Strategies\PressedStockStrategy;
@@ -80,12 +81,18 @@ class UpsellIndexBuilder
      * dipakai jalur self-order, di mana tidak ada snapshot katalog yang perlu
      * dihidupi dan keranjangnya dikirim langsung.
      *
+     * `$accepted` dan `$rejected` adalah jawaban pelanggan atas saran sebelumnya
+     * di keranjang yang sama. Server tidak bisa menebaknya: Croissant di
+     * keranjang bisa datang dari saran, bisa juga dipilih pelanggan sendiri.
+     *
      * @param  list<int>  $variantIds
+     * @param  list<array{type: string, trigger_variant_id?: ?int, suggested_variant_id?: ?int, suggested_modifier_id?: ?int}>  $accepted
+     * @param  list<array{type: string, trigger_variant_id?: ?int, suggested_variant_id?: ?int, suggested_modifier_id?: ?int}>  $rejected
      * @return list<array<string, mixed>>
      */
-    public function forCart(Tenant $tenant, array $variantIds): array
+    public function forCart(Tenant $tenant, array $variantIds, array $accepted = [], array $rejected = []): array
     {
-        return $this->pickForCart($this->build($tenant), $variantIds);
+        return $this->pickForCart($this->build($tenant), $variantIds, $accepted, $rejected);
     }
 
     /**
@@ -95,13 +102,21 @@ class UpsellIndexBuilder
      * pemilihan yang sama persis dengan kasir, bukan tiruannya — pratinjau yang
      * menyimpang dari kenyataan lebih buruk daripada tidak ada pratinjau.
      *
+     * Batasnya adalah batas TAWARAN: yang sudah diterima dan ditolak ikut
+     * memakan jatah. Cerminan `remainingSlots` di `useUpsell.js`.
+     *
      * @param  array{by_variant: array<int, list<array<string, mixed>>>, cart_level: list<array<string, mixed>>, max_per_transaction: int, mandatory: bool, generated_at: string}  $index
      * @param  list<int>  $variantIds
+     * @param  list<array{type: string, trigger_variant_id?: ?int, suggested_variant_id?: ?int, suggested_modifier_id?: ?int}>  $accepted
+     * @param  list<array{type: string, trigger_variant_id?: ?int, suggested_variant_id?: ?int, suggested_modifier_id?: ?int}>  $rejected
      * @return list<array<string, mixed>>
      */
-    public function pickForCart(array $index, array $variantIds): array
+    public function pickForCart(array $index, array $variantIds, array $accepted = [], array $rejected = []): array
     {
-        return array_slice($this->rankForCart($index, $variantIds), 0, $index['max_per_transaction']);
+        $answered = $this->answeredKeys($this->stillInCart($accepted, $variantIds), $rejected);
+        $remainingSlots = max(0, $index['max_per_transaction'] - count($answered));
+
+        return array_slice($this->rankForCart($index, $variantIds, $accepted, $rejected), 0, $remainingSlots);
     }
 
     /**
@@ -113,13 +128,17 @@ class UpsellIndexBuilder
      *
      * @param  array{by_variant: array<int, list<array<string, mixed>>>, cart_level: list<array<string, mixed>>, max_per_transaction: int, mandatory: bool, generated_at: string}  $index
      * @param  list<int>  $variantIds
+     * @param  list<array{type: string, trigger_variant_id?: ?int, suggested_variant_id?: ?int, suggested_modifier_id?: ?int}>  $accepted
+     * @param  list<array{type: string, trigger_variant_id?: ?int, suggested_variant_id?: ?int, suggested_modifier_id?: ?int}>  $rejected
      * @return list<array<string, mixed>>
      */
-    public function rankForCart(array $index, array $variantIds): array
+    public function rankForCart(array $index, array $variantIds, array $accepted = [], array $rejected = []): array
     {
+        $accepted = $this->stillInCart($accepted, $variantIds);
+        $answered = $this->answeredKeys($accepted, $rejected);
         $picked = [];
 
-        foreach ($variantIds as $variantId) {
+        foreach ($this->triggerVariantIds($variantIds, $accepted) as $variantId) {
             foreach ($index['by_variant'][$variantId] ?? [] as $suggestion) {
                 $picked[$suggestion['key']] = $suggestion;
             }
@@ -136,7 +155,9 @@ class UpsellIndexBuilder
         // jadi pemicunya sendiri.
         $picked = array_filter(
             $picked,
-            fn (array $suggestion) => ! in_array($suggestion['suggested_variant_id'], $variantIds, true),
+            fn (array $suggestion) => ! in_array($suggestion['suggested_variant_id'], $variantIds, true)
+                && ! isset($answered[$suggestion['key']])
+                && $this->canTouchTriggerLine($suggestion, $variantIds),
         );
 
         $picked = array_values($picked);
@@ -144,6 +165,87 @@ class UpsellIndexBuilder
         usort($picked, fn (array $a, array $b) => $b['score'] <=> $a['score']);
 
         return $this->onePerSuggestedVariant($picked);
+    }
+
+    /**
+     * Varian yang boleh MEMICU saran: hanya yang dipilih pelanggan sendiri,
+     * ditambah varian ASAL naik ukuran — barisnya tetap pesanan pelanggan.
+     *
+     * Cerminan `triggerVariantIds` di `useUpsell.js`, dan harus tetap jadi
+     * cerminannya; `UpsellChainLimitTest` menjalankan skenario yang sama di
+     * keduanya ([BL-114]).
+     *
+     * @param  list<int>  $variantIds
+     * @param  list<array<string, mixed>>  $accepted
+     * @return list<int>
+     */
+    private function triggerVariantIds(array $variantIds, array $accepted): array
+    {
+        $fromUpsell = array_filter(array_column($accepted, 'suggested_variant_id'));
+        $upsizedFrom = array_filter(array_column(
+            array_filter($accepted, fn (array $entry) => $entry['type'] === UpsellEvent::TYPE_UPSIZE),
+            'trigger_variant_id',
+        ));
+
+        return array_values(array_unique([...$upsizedFrom, ...array_diff($variantIds, $fromUpsell)]));
+    }
+
+    /**
+     * Penerimaan yang jejaknya sudah hilang dari keranjang dianggap tidak
+     * pernah terjadi: jatahnya kembali dan ia tidak lagi menentukan pemicu.
+     *
+     * Kasir menariknya lewat `isApplied` ([BL-092]). Tanpa padanannya di sini,
+     * Double yang sudah dihapus pelanggan tetap membuat Single memicu saran.
+     * Add-on hanya diperiksa barisnya, karena request tidak memuat modifier.
+     *
+     * @param  list<array<string, mixed>>  $accepted
+     * @param  list<int>  $variantIds
+     * @return list<array<string, mixed>>
+     */
+    private function stillInCart(array $accepted, array $variantIds): array
+    {
+        return array_values(array_filter($accepted, fn (array $entry) => in_array(
+            $entry[$entry['type'] === UpsellEvent::TYPE_ATTACH ? 'trigger_variant_id' : 'suggested_variant_id'] ?? null,
+            $variantIds,
+            true,
+        )));
+    }
+
+    /**
+     * Kunci saran yang sudah dijawab. Berupa himpunan, jadi jawaban yang
+     * terkirim dua kali tetap memakan satu jatah.
+     *
+     * @param  list<array<string, mixed>>  $accepted
+     * @param  list<array<string, mixed>>  $rejected
+     * @return array<string, true>
+     */
+    private function answeredKeys(array $accepted, array $rejected): array
+    {
+        $keys = [];
+
+        foreach ([...$accepted, ...$rejected] as $entry) {
+            $keys[Suggestion::keyFor(
+                $entry['type'],
+                $entry['trigger_variant_id'] ?? null,
+                $entry['suggested_variant_id'] ?? null,
+                $entry['suggested_modifier_id'] ?? null,
+            )] = true;
+        }
+
+        return $keys;
+    }
+
+    /**
+     * Add-on dan naik ukuran menyentuh baris pemicunya, jadi pemicu warisan
+     * naik ukuran — yang barisnya sudah tidak ada — tidak bisa menawarkannya.
+     *
+     * @param  array<string, mixed>  $suggestion
+     * @param  list<int>  $variantIds
+     */
+    private function canTouchTriggerLine(array $suggestion, array $variantIds): bool
+    {
+        return ! in_array($suggestion['type'], [UpsellEvent::TYPE_ATTACH, UpsellEvent::TYPE_UPSIZE], true)
+            || in_array($suggestion['trigger_variant_id'], $variantIds, true);
     }
 
     /**

@@ -66,6 +66,28 @@
 
 - **Satuan kuotanya diputuskan di `[BL-107]`, bukan di sini** — karena di sanalah pemakaian frekuensi tingginya mendarat.
 
+### [BL-114] Saran Jual Self-Order Masih Beranak-Pinak — Endpoint Tidak Tahu Varian Mana yang Datang dari Saran
+- **Ditemukan:** 2026-09-16
+- **Sumber:** Sisa `[HOTFIX] Saran Jual Berhenti Beranak-Pinak — Barang dari Saran Tidak Memicu Saran Baru, dan Batas Per Transaksi Menghitung Tawaran yang Sudah Dijawab` di `docs/CHANGELOG.md`. Pemilik memutuskan 2026-09-16: jalur kasir diselesaikan dulu, self-order dicatat untuk nanti
+- **Status:** Selesai (2026-12-24) — lihat `[HOTFIX] Saran Jual Self-Order Berhenti Beranak-Pinak — API Menerima Jawaban Pelanggan atas Saran Sebelumnya (BL-114)` di `docs/CHANGELOG.md`. Usulan 1 diubah: klien mengirim daftar yang ditolak, bukan jumlahnya
+- **Prioritas:** Medium — cacatnya sama persis dengan yang sudah ditutup di kasir; yang menahan hanya kontrak API
+- **Area Terdampak:**
+  - `app/Http/Controllers/Api/V1/ApiUpsellController.php` — request hanya membawa `variant_ids`
+  - `app/Services/Upsell/UpsellIndexBuilder.php` — `rankForCart()` menjadikan SEMUA `$variantIds` pemicu; `pickForCart()` memotong `max_per_transaction` per panggilan, bukan per transaksi
+  - `resources/js/composables/useUpsell.js` — `triggerVariantIds` dan `remainingSlots`, aturan yang harus dicerminkan server
+  - `tests/Feature/Upsell/UpsellChainLimitTest.php` — skenario kasirnya sudah ada dan bisa dipakai ulang untuk sisi server
+- **Deskripsi:** Dua cacat yang sudah ditutup di kasir masih hidup di `POST /api/v1/upsell/suggestions`:
+  1. **Varian yang masuk karena saran ikut jadi pemicu.** Klien mengirim ulang keranjangnya sesudah pelanggan menerima Croissant, dan Croissant itu menawarkan Cookie. Double hasil naik ukuran menawarkan Triple.
+  2. **Batasnya per panggilan.** Klien yang memanggil ulang sesudah tiap perubahan keranjang mendapat tiga slot baru setiap kali, berapa pun tawaran yang sudah dijawab pelanggan.
+  Prioritas diskon **sudah** berlaku di jalur ini, karena urutannya dibawa `score` dari server.
+- **Kenapa tidak diperbaiki bersama kasir:** server tidak punya informasinya. Mana yang dipilih pelanggan sendiri dan berapa tawaran yang sudah dijawab hanya diketahui klien.
+- **Usulan Perbaikan:**
+  1. Tambah parameter **opsional** ke request: saran yang diterima (`type`, `trigger_variant_id`, `suggested_variant_id`) dan jumlah tawaran yang sudah dijawab. Opsional supaya klien lama tetap jalan dengan perilaku lama.
+  2. Teruskan keduanya ke `rankForCart()`/`pickForCart()` sebagai argumen, dengan aturan yang sama persis dengan `useUpsell.js`: pemicu = varian pilihan pelanggan ditambah varian asal naik ukuran; jatah = batas − diterima − ditolak. Pratinjau owner memanggil tanpa argumen itu dan tidak berubah.
+  3. Satu test yang menjalankan skenario yang sama di server dan di composable, supaya keduanya tidak menyimpang diam-diam.
+  4. Perbarui dokumentasi API mobile.
+- **Yang JANGAN dilakukan:** jangan menebak "varian dari saran" di server dari aturan yang ada (mis. "Croissant disarankan oleh Espresso yang juga di keranjang, jadi pasti hasil saran"). Pelanggan bisa memilih Croissant sendiri, dan tebakan itu membungkam saran untuk pesanan yang sah.
+
 ### [BL-117] Nama Varian di Baris Penjualan Berbeda Tergantung Jalurnya — Satu Varian Bisa Terbaca Dua Baris di Laporan
 - **Ditemukan:** 2026-12-24 (temuan ikutan `[BL-113]`)
 - **Sumber:** Penelusuran `transaction_items.variant_name` di basis data lokal dan penulisnya di kode
