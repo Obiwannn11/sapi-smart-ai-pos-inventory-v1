@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\MorphOne;
 
 class StockMovement extends Model
 {
@@ -54,5 +55,14 @@ class StockMovement extends Model
     {
         return $this->belongsToMany(ProductStockBatch::class, 'stock_movement_batches', 'stock_movement_id', 'product_stock_batch_id')
             ->withPivot('qty');
+    }
+
+    /**
+     * Usulan AI yang melahirkan mutasi ini, bila ada ([BL-106]). Dari sini jalan
+     * ke foto asalnya: usulan → pesan → percakapan → lampiran.
+     */
+    public function aiProposal(): MorphOne
+    {
+        return $this->morphOne(AiProposal::class, 'subject');
     }
 }

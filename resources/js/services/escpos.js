@@ -173,7 +173,16 @@ export function buildReceipt(transaction, options = {}) {
         // angka yang lebih kecil dari papan menu tanpa tahu sebabnya.
         if (discount) {
             b.line(twoCols(`  ${item.qty} x ${formatCurrency(discount.originalUnitPrice)}`, formatCurrency(discount.grossSubtotal), width));
-            b.line(twoCols(`  ${discount.label}`, `-${formatCurrency(discount.amount)}`, width));
+            const amount = `-${formatCurrency(discount.amount)}`;
+
+            // Nama paket ([BL-103]) sering lebih panjang dari kertas 58 mm, dan
+            // `twoCols` memotongnya. Kalau tidak muat, namanya dapat baris sendiri.
+            if (discount.label.length + amount.length + 3 > width) {
+                b.line(`  ${discount.label}`);
+                b.line(twoCols('', amount, width));
+            } else {
+                b.line(twoCols(`  ${discount.label}`, amount, width));
+            }
         } else {
             b.line(twoCols(`  ${item.qty} x ${formatCurrency(item.unit_price)}`, formatCurrency(item.subtotal), width));
         }

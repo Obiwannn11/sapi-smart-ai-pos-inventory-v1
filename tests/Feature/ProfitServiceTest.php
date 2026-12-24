@@ -229,3 +229,18 @@ test('profitByProduct leaves untaxed sales exactly as recorded', function () {
         ->and($row['net_revenue'])->toBe(50000.0)
         ->and($row['margin_pct'])->toBe(40.0);
 });
+
+test('profitByProduct merges one variant recorded under different names', function () {
+    // Kasir menyimpan "Produk - Varian", edit lama menyimpan nama variannya
+    // saja. Keduanya varian yang sama ([BL-117]).
+    makeCompletedSale($this->variant, qty: 2, subtotal: 50000);
+    makeCompletedSale($this->variant, qty: 1, subtotal: 25000)
+        ->items()->update(['variant_name' => "{$this->product->name} - {$this->variant->name}"]);
+
+    $rows = $this->service->profitByProduct(now()->subDay(), now()->addDay());
+
+    expect($rows)->toHaveCount(1)
+        ->and($rows->first()['variant_name'])->toBe($this->variant->name)
+        ->and($rows->first()['qty'])->toBe(3)
+        ->and($rows->first()['revenue'])->toBe(75000.0);
+});

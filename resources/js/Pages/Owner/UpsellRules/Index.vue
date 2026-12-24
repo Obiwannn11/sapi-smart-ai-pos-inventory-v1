@@ -61,6 +61,7 @@ const SOURCE_BADGES = {
     attach: { text: 'Tambah', class: 'bg-muted text-muted-foreground' },
     pressed_stock: { text: 'Segera jual', class: 'bg-warning/15 text-warning-foreground' },
     upsize: { text: 'Naik ukuran', class: 'bg-success/10 text-success' },
+    bundle: { text: 'Paket hemat', class: 'bg-destructive/10 text-destructive' },
 };
 
 const sourceBadge = (slot) => SOURCE_BADGES[slot.type] ?? { text: slot.type, class: 'bg-gray-100 text-gray-600' };
@@ -70,6 +71,7 @@ const TYPE_NAMES = {
     pressed_stock: 'barang tertekan',
     upsize: 'naik ukuran',
     manual: 'aturan Anda',
+    bundle: 'paket hemat',
 };
 
 const typeNameList = (types) => (types ?? []).map((type) => TYPE_NAMES[type] ?? type).join(', ');

@@ -5,6 +5,7 @@ import Modal from '@/Components/Modal.vue';
 import ModifierModal from '@/Components/ModifierModal.vue';
 import PaymentModal from '@/Components/PaymentModal.vue';
 import SkeletonText from '@/Components/Skeleton/SkeletonText.vue';
+import { allocateBundles, bundleSaving } from '@/support/bundle';
 
 const props = defineProps({
     show: { type: Boolean, default: false },
@@ -57,6 +58,39 @@ const errorMessage = ref('');
 
 let lineSeq = 0;
 
+const isPairedBundleLine = (item) => item.discount_source === 'bundle' && item.bundle_trigger_item_id != null;
+
+/**
+ * Paket yang dipakai penjualan ini, dibekukan dari barisnya sendiri. Cerminan
+ * `TransactionEditService::bundleMemory()`: harga paket hari ini tidak ikut
+ * campur, dan edit tidak pernah menambahkan paket baru.
+ */
+const bundleOffers = computed(() => {
+    const items = props.transaction?.items || [];
+    const variantOf = new Map(items.map((item) => [item.id, item.product_variant_id]));
+    const offers = new Map();
+
+    for (const item of items) {
+        const triggerVariantId = variantOf.get(item.bundle_trigger_item_id);
+
+        if (!isPairedBundleLine(item) || triggerVariantId === undefined) continue;
+
+        const key = `${triggerVariantId}:${item.product_variant_id}:${item.unit_price}`;
+
+        if (!offers.has(key)) {
+            offers.set(key, {
+                rule_id: item.id,
+                trigger_variant_id: triggerVariantId,
+                partner_variant_id: item.product_variant_id,
+                price: Number(item.unit_price),
+                label: item.bundle_label,
+            });
+        }
+    }
+
+    return [...offers.values()];
+});
+
 const prefill = () => {
     errorMessage.value = '';
     reason.value = '';
@@ -66,7 +100,9 @@ const prefill = () => {
         key: ++lineSeq,
         variant_id: item.product_variant_id,
         variant_name: item.variant_name,
-        unit_price: Number(item.unit_price),
+        // Baris paket dibuka pada harga normalnya; potongannya dihitung ulang
+        // dari isi keranjang ([BL-103]), jadi ia gugur bersama pemicunya.
+        unit_price: Number(isPairedBundleLine(item) ? item.original_unit_price : item.unit_price),
         qty: item.qty,
         notes: item.notes || '',
         modifiers: (item.modifiers || []).map((m) => ({
@@ -97,9 +133,28 @@ watch(() => props.show, (val) => {
 });
 
 // --- Totals ---
+const bundleAllocation = computed(() => {
+    const partners = new Set(bundleOffers.value.map((offer) => offer.partner_variant_id));
+
+    return allocateBundles(
+        cart.value.map((line) => ({
+            variant_id: line.variant_id,
+            qty: line.qty,
+            own_price: partners.has(line.variant_id) ? line.unit_price : null,
+        })),
+        bundleOffers.value,
+    );
+});
+
+const linePieces = (line) => bundleAllocation.value[cart.value.indexOf(line)] ?? [];
+
+const lineBundleLabels = (line) => linePieces(line)
+    .filter((piece) => piece.offer)
+    .map((piece) => (line.qty > piece.qty ? `${piece.offer.label} (${piece.qty} dari ${line.qty})` : piece.offer.label));
+
 const lineSubtotal = (line) => {
     const modExtra = line.modifiers.reduce((sum, m) => sum + Number(m.extra_price), 0);
-    return (line.unit_price + modExtra) * line.qty;
+    return (line.unit_price + modExtra) * line.qty - bundleSaving(line, linePieces(line));
 };
 
 const cartTotal = computed(() => cart.value.reduce((sum, l) => sum + lineSubtotal(l), 0));
@@ -264,6 +319,7 @@ const submit = () => {
                             <p v-if="line.modifiers.length" class="text-xs text-gray-500 truncate">
                                 {{ line.modifiers.map((m) => m.name).join(', ') }}
                             </p>
+                            <p v-for="label in lineBundleLabels(line)" :key="label" class="text-xs text-success">{{ label }}</p>
                             <p class="text-xs text-gray-400 mt-0.5">{{ formatCurrency(lineSubtotal(line)) }}</p>
                         </div>
                         <div class="flex items-center gap-1.5">

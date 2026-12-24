@@ -1628,7 +1628,7 @@ Content-Type: application/json</pre>
                     </div>
                     <div class="endpoint-body">
                         <p class="endpoint-desc">Mengembalikan data struk lengkap: informasi tenant, detail transaksi, item dengan modifier, dan rincian pembayaran. Digunakan untuk mencetak struk.</p>
-                        <p class="endpoint-desc"><code>price</code> adalah harga yang dibayar per unit, <code>original_price</code> harga normal saat penjualan, dan <code>discount_amount</code> potongan per unit (<code>0</code> bila tanpa potongan). Cetak baris berdiskon sebagai harga normal lalu baris <em>Diskon</em>. <code>discount_total</code> adalah jumlah potongan untuk baris "Anda hemat" &mdash; keterangan saja, subtotal sudah bersih dari potongan. <code>original_price</code> bernilai <code>null</code> pada transaksi tanpa jejak potongan (penjualan offline).</p>
+                        <p class="endpoint-desc"><code>price</code> adalah harga yang dibayar per unit, <code>original_price</code> harga normal saat penjualan, dan <code>discount_amount</code> potongan per unit (<code>0</code> bila tanpa potongan). Cetak baris berdiskon sebagai harga normal lalu baris <em>Diskon</em>. Bila potongannya berasal dari paket, <code>bundle_label</code> berisi nama paketnya (misalnya <em>Paket Nasi Goreng + Teh Manis</em>) dan dicetak menggantikan kata <em>Diskon</em>; selain itu <code>null</code>. Satu barang bisa terpecah jadi dua baris bila hanya sebagian unitnya masuk paket. <code>discount_total</code> adalah jumlah potongan untuk baris "Anda hemat" &mdash; keterangan saja, subtotal sudah bersih dari potongan. <code>original_price</code> bernilai <code>null</code> pada transaksi tanpa jejak potongan (penjualan offline).</p>
 
                         <div class="param-section">
                             <div class="param-label">Path Parameter</div>
@@ -1680,6 +1680,7 @@ Accept: application/json</pre>
         <span class="tok-key">"price"</span>: <span class="tok-num">18000</span>,
         <span class="tok-key">"original_price"</span>: <span class="tok-num">18000</span>,
         <span class="tok-key">"discount_amount"</span>: <span class="tok-num">0</span>,
+        <span class="tok-key">"bundle_label"</span>: <span class="tok-bool">null</span>,
         <span class="tok-key">"subtotal"</span>: <span class="tok-num">36000</span>,
         <span class="tok-key">"notes"</span>: <span class="tok-str">"Gula sedikit"</span>,
         <span class="tok-key">"modifiers"</span>: [

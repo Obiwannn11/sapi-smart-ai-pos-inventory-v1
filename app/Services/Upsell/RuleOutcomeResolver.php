@@ -450,6 +450,8 @@ class RuleOutcomeResolver
                 // Ikut dibawa supaya saran yang HILANG dari peta ini masih bisa
                 // dijelaskan: lihat `occupantOf()`.
                 'variant_id' => $suggestion['suggested_variant_id'] ?? null,
+                // Kartu paket mewakili beberapa barang sekaligus ([BL-103]).
+                'option_variant_ids' => array_column($suggestion['options'] ?? [], 'variant_id'),
                 'type' => $suggestion['type'],
             ];
         }
@@ -465,7 +467,7 @@ class RuleOutcomeResolver
      * kalah dedup dari saran lain atas barang yang sama. Owner yang menulis dua
      * aturan untuk mendorong satu produk mengalaminya persis begitu.
      *
-     * @param  array<string, array{slot: int|null, lost_to: string|null, variant_id: int|null, type: string}>  $band
+     * @param  array<string, array{slot: int|null, lost_to: string|null, variant_id: int|null, option_variant_ids: list<int>, type: string}>  $band
      * @return array{slot: int|null, type: string}|null
      */
     private function occupantOf(array $band, ?int $variantId): ?array
@@ -475,7 +477,7 @@ class RuleOutcomeResolver
         }
 
         foreach ($band as $entry) {
-            if ($entry['variant_id'] === $variantId) {
+            if ($entry['variant_id'] === $variantId || in_array($variantId, $entry['option_variant_ids'], true)) {
                 return ['slot' => $entry['slot'], 'type' => $entry['type']];
             }
         }
@@ -492,6 +494,7 @@ class RuleOutcomeResolver
     {
         return match ($type) {
             UpsellEvent::TYPE_MANUAL => 'Pilihan pemilik',
+            UpsellEvent::TYPE_BUNDLE => 'Paket hemat',
             UpsellEvent::TYPE_PRESSED_STOCK => 'Segera jual',
             UpsellEvent::TYPE_UPSIZE => 'Naik ukuran',
             UpsellEvent::TYPE_ATTACH => 'Tambah',

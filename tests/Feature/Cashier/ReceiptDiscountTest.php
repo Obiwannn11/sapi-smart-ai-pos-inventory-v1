@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\BundleRule;
 use App\Models\DiscountRule;
 use App\Models\PaymentMethod;
 use App\Models\Product;
@@ -435,3 +436,28 @@ test('struk layar tanpa potongan tidak menampilkan baris diskon', function () {
         ->and(implode("\n", $lines))->not->toContain('Diskon')
         ->not->toContain('Anda hemat');
 });
+
+test('potongan paket tercetak dengan nama paketnya, utuh di kertas sempit', function (int $paperWidth) {
+    ['cashier' => $cashier, 'tea' => $tea, 'coffee' => $coffee, 'cash' => $cash] = receiptDiscountSale();
+
+    BundleRule::factory()->create([
+        'tenant_id' => $tea->product->tenant_id,
+        'trigger_variant_id' => $coffee->id,
+        'partner_variant_id' => $tea->id,
+        'bundle_price' => 22000,
+    ]);
+
+    $transaction = receiptDiscountCheckout($cashier, $cash, [
+        ['variant_id' => $coffee->id, 'variant_name' => 'Kopi', 'qty' => 1, 'unit_price' => 15000],
+        ['variant_id' => $tea->id, 'variant_name' => 'Teh Manis', 'qty' => 1, 'unit_price' => 10000],
+    ], 22000);
+
+    $label = $transaction['items'][1]['bundle_label'];
+    $printed = preg_replace('/\s+/', ' ', implode("\n", renderThermalReceiptLines($transaction, $paperWidth)));
+
+    expect($label)->toStartWith('Paket ')
+        ->and($printed)->toContain("{$label} -Rp 3.000")
+        ->and($printed)->toContain('Anda hemat Rp 3.000')
+        ->and($printed)->not->toContain('Diskon')
+        ->and(implode("\n", renderReceiptModalLines($transaction)))->toContain($label);
+})->with(['kertas 58mm' => [58], 'kertas 80mm' => [80]]);

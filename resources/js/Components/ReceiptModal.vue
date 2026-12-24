@@ -201,9 +201,9 @@ const printThermal = async () => {
                                     <div class="flex justify-between text-gray-500 pl-2">
                                         <span>{{ item.qty }} × {{ formatCurrency(discount ? discount.originalUnitPrice : item.unit_price) }}</span>
                                     </div>
-                                    <div v-if="discount" class="flex justify-between pl-2 text-gray-700">
+                                    <div v-if="discount" class="flex justify-between gap-2 pl-2 text-gray-700">
                                         <span>{{ discount.label }}</span>
-                                        <span>-{{ formatCurrency(discount.amount) }}</span>
+                                        <span class="shrink-0">-{{ formatCurrency(discount.amount) }}</span>
                                     </div>
                                     <!-- Modifiers -->
                                     <div v-if="item.modifiers && item.modifiers.length > 0" class="pl-2 space-y-0.5">

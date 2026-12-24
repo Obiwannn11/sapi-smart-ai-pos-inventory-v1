@@ -4,10 +4,14 @@ namespace App\Http\Requests;
 
 use App\Models\Product;
 use App\Models\ProductVariant;
+use App\Models\Tenant;
 use App\Models\UpsellEvent;
+use App\Services\Bundle\BundleAllocator;
+use App\Services\Bundle\BundleService;
 use App\Services\DiscountService;
 use App\Services\PaymentProofService;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
 
@@ -214,6 +218,7 @@ class StoreTransactionRequest extends FormRequest
         $discounts = app(DiscountService::class);
 
         $total = 0.0;
+        $lines = [];
 
         foreach ($items as $item) {
             $variant = $variants->get($item['variant_id'] ?? null);
@@ -231,6 +236,12 @@ class StoreTransactionRequest extends FormRequest
                 $unitPrice = $discounts->roundUp((float) $item['override_unit_price']);
             }
 
+            $lines[] = [
+                'variant_id' => $variant->id,
+                'qty' => $qty,
+                'own_price' => ($item['override_unit_price'] ?? null) === null ? (float) $unitPrice : null,
+            ];
+
             $itemTotal = $unitPrice * $qty;
 
             if (! empty($item['modifiers'])) {
@@ -240,6 +251,35 @@ class StoreTransactionRequest extends FormRequest
             $total += $itemTotal;
         }
 
-        return $total;
+        return $total - $this->bundleSaving($tenant, $variants, $lines);
+    }
+
+    /**
+     * Potongan paket keranjang ini ([BL-103]), lewat alokator yang sama dengan
+     * yang akan menagihnya. Tanpa ini, paket yang dibayar PAS terbaca sebagai
+     * kurang bayar.
+     *
+     * @param  Collection<int, ProductVariant>  $variants
+     * @param  list<array{variant_id: int, qty: int, own_price: ?float}>  $lines
+     */
+    private function bundleSaving(?Tenant $tenant, Collection $variants, array $lines): float
+    {
+        $offers = $tenant ? app(BundleService::class)->offers($tenant, $variants) : [];
+
+        if ($offers === []) {
+            return 0.0;
+        }
+
+        $saving = 0.0;
+
+        foreach (app(BundleAllocator::class)->allocate($lines, $offers) as $index => $pieces) {
+            foreach ($pieces as $piece) {
+                if ($piece['offer'] !== null) {
+                    $saving += ($lines[$index]['own_price'] - $piece['offer']['price']) * $piece['qty'];
+                }
+            }
+        }
+
+        return $saving;
     }
 }

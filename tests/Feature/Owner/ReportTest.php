@@ -668,6 +668,8 @@ test('monthly csv carries the discount block, and omits it entirely when nothing
         ->toContain('"Total dipotong",19000')
         ->toContain('"Tertagih setelah potongan",21000')
         ->toContain('"Di bawah batas untung",15000')
+        // Diskon mana yang dipakai ([BL-116] butir 3).
+        ->toContain('PERFORMA DISKON')
         // Baris rugi ikut lengkap dengan alasan dan siapa yang menyetujui —
         // di situlah owner meninjau keputusannya sendiri.
         ->toContain('PENJUALAN DI BAWAH LANTAI UNTUNG')
@@ -682,6 +684,7 @@ test('monthly csv carries the discount block, and omits it entirely when nothing
         ->streamedContent();
 
     expect($quiet)->not->toContain('POTONGAN HARGA')
+        ->not->toContain('PERFORMA DISKON')
         ->not->toContain('"Harga Normal"')
         ->toContain('Peringkat,Produk,Varian,"Qty Terjual",Omzet');
 });

@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Owner;
 use App\Http\Controllers\Controller;
 use App\Models\ProductVariant;
 use App\Models\Transaction;
+use App\Models\TransactionItem;
+use App\Services\Bundle\OfflineBundleVerifier;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
@@ -80,7 +82,12 @@ class OfflineReviewController extends Controller
      */
     private function explainReasons(Transaction $transaction): array
     {
-        $reasons = [];
+        // Yang ini tidak bisa direkonstruksi: ia bergantung pada paket mana yang
+        // berlaku saat penjualannya terjadi ([BL-103]).
+        $reasons = array_map(
+            fn (array $reason) => "{$reason['name']}: ".OfflineBundleVerifier::explain($reason['code']),
+            $transaction->sync_review_reasons ?? [],
+        );
 
         foreach ($transaction->items as $item) {
             $variant = ProductVariant::withTrashed()->find($item->product_variant_id);
@@ -106,7 +113,9 @@ class OfflineReviewController extends Controller
             $discount = (float) $item->discount_amount;
 
             if ($discount > 0) {
-                if ($item->discount_rule_id !== null || $item->below_floor_approved_by !== null) {
+                if ($item->discount_rule_id !== null
+                    || $item->below_floor_approved_by !== null
+                    || $item->discount_source === TransactionItem::DISCOUNT_SOURCE_BUNDLE) {
                     continue;
                 }
 

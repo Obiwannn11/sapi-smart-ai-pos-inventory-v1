@@ -246,3 +246,15 @@ test('profit_by_item payload stays bounded as the catalogue grows', function () 
         ->and($context['profit_by_item']['total'])->toBe(60)
         ->and($context['profit_by_item']['others']['variants'])->toBe(40);
 });
+
+test('top_products merges one variant recorded under different names', function () {
+    seedSale(qty: 2, subtotal: 50000);
+    seedSale(qty: 1, subtotal: 25000)
+        ->items()->update(['variant_name' => "{$this->product->name} - Kopi Susu"]);
+
+    $context = $this->service->buildContext($this->tenant, now()->subDay(), now()->addDay());
+
+    expect($context['top_products'])->toHaveCount(1)
+        ->and($context['top_products']->first()->variant_name)->toBe('Kopi Susu')
+        ->and((int) $context['top_products']->first()->qty)->toBe(3);
+});

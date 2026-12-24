@@ -45,7 +45,9 @@ export function itemDiscount(item) {
     const amount = toRupiahCents(perUnit * Number(item.qty ?? 0));
 
     return {
-        label: DISCOUNT_LABEL,
+        // Potongan paket menyebut paketnya ([BL-103]): namanya dibekukan server
+        // dan, berbeda dari `discount_reason`, memang ditulis untuk pelanggan.
+        label: item.bundle_label || DISCOUNT_LABEL,
         originalUnitPrice: Number(item.original_unit_price),
         amount,
         grossSubtotal: toRupiahCents(Number(item.subtotal ?? 0) + amount),

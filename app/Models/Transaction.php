@@ -77,7 +77,7 @@ class Transaction extends Model
         'queue_number', 'sort_index', 'preparing_at', 'ready_at',
         'customer_name', 'table_number',
         'edited_at', 'edited_by',
-        'channel', 'occurred_at', 'synced_at', 'sync_status', 'device_id',
+        'channel', 'occurred_at', 'synced_at', 'sync_status', 'sync_review_reasons', 'device_id',
         'unsettled_at',
     ];
 
@@ -95,6 +95,7 @@ class Transaction extends Model
             'occurred_at' => 'datetime',
             'unsettled_at' => 'datetime',
             'synced_at' => 'datetime',
+            'sync_review_reasons' => 'array',
             'preparing_at' => 'datetime',
             'ready_at' => 'datetime',
         ];

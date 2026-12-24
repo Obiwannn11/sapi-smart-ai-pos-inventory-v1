@@ -143,6 +143,9 @@ class DemoTransactionSeeder extends Seeder
                     'user_id' => $kasir->id,    // FK → users.id
                     'code' => $code,
                     'status' => 'completed',
+                    'subtotal_amount' => $totalAmount,
+                    'tax_amount' => 0,
+                    'service_charge_amount' => 0,
                     'total_amount' => $totalAmount,
                     'change_amount' => $changeAmount,
                     'source' => 'pos',

@@ -13,6 +13,7 @@ use App\Models\TransactionItem;
 use App\Models\UpsellEvent;
 use App\Services\BusinessClock;
 use App\Services\PaymentMethodRecap;
+use App\Services\Reports\DiscountPerformance;
 use App\Services\Reports\MonthlyReportWorkbook;
 use App\Services\StockRescueService;
 use Illuminate\Database\Eloquent\Builder;
@@ -28,6 +29,7 @@ class ReportController extends Controller
     public function __construct(
         private StockRescueService $stockRescue,
         private PaymentMethodRecap $paymentRecap,
+        private DiscountPerformance $discountPerformance,
     ) {}
 
     /**
@@ -180,6 +182,7 @@ class ReportController extends Controller
             ->selectRaw('COALESCE(SUM(subtotal), 0) as net_sales')
             ->selectRaw('COALESCE(SUM(discount_amount * qty), 0) as total_given')
             ->selectRaw('COALESCE(SUM(CASE WHEN discount_amount > 0 THEN 1 ELSE 0 END), 0) as items_discounted')
+            ->selectRaw('COALESCE(SUM(CASE WHEN discount_source = ? THEN discount_amount * qty ELSE 0 END), 0) as bundle_given', [TransactionItem::DISCOUNT_SOURCE_BUNDLE])
             ->first();
 
         $belowFloor = fn () => $items()->whereNotNull('below_floor_approved_by');
@@ -196,7 +199,14 @@ class ReportController extends Controller
             'gross_sales' => round($netSales + $totalGiven, 2),
             'net_sales' => $netSales,
             'total_given' => $totalGiven,
+            // Bagian yang berasal dari paket ([BL-103]); sisanya potongan per
+            // barang. Keduanya dipakai karena alasan yang berbeda, jadi owner
+            // harus bisa membacanya terpisah.
+            'bundle_given' => (float) $totals->bundle_given,
             'items_discounted' => (int) $totals->items_discounted,
+            // Aturan mana yang banyak dipakai ([BL-116] butir 3). Jumlah
+            // `total_given`-nya selalu sama dengan angka di atas.
+            'by_source' => $this->discountPerformance->for($items()),
             'below_floor_total' => (float) $floor->total,
             'below_floor_items' => (int) $floor->items,
             // Barisnya sendiri, supaya owner bisa melihat APA yang dijual rugi
@@ -496,6 +506,10 @@ class ReportController extends Controller
                 fputcsv($out, ['POTONGAN HARGA']);
                 fputcsv($out, ['Harga normal barang terjual', $discountSummary['gross_sales']]);
                 fputcsv($out, ['Total dipotong', $discountSummary['total_given']]);
+                if ($discountSummary['bundle_given'] > 0) {
+                    fputcsv($out, ['Potongan dari paket', $discountSummary['bundle_given']]);
+                    fputcsv($out, ['Potongan per barang', round($discountSummary['total_given'] - $discountSummary['bundle_given'], 2)]);
+                }
                 fputcsv($out, ['Tertagih setelah potongan', $discountSummary['net_sales']]);
                 fputcsv($out, ['Baris penjualan berpotongan', $discountSummary['items_discounted']]);
                 // Dua baris terakhir yang paling ingin dilihat owner, dan
@@ -503,6 +517,22 @@ class ReportController extends Controller
                 // persis seperti diskon sehat sampai dipisahkan.
                 fputcsv($out, ['Di bawah batas untung', $discountSummary['below_floor_total']]);
                 fputcsv($out, ['Baris di bawah batas untung', $discountSummary['below_floor_items']]);
+                fputcsv($out, []);
+
+                fputcsv($out, ['PERFORMA DISKON']);
+                fputcsv($out, ['Diskon', 'Barang', 'Status', 'Baris Penjualan', 'Qty Terjual', 'Harga Normal', 'Potongan', 'Tertagih']);
+                foreach ($discountSummary['by_source'] as $source) {
+                    fputcsv($out, [
+                        $source['label'],
+                        implode(', ', $source['variants']),
+                        $source['status'],
+                        $source['items'],
+                        $source['qty'],
+                        $source['gross_sales'],
+                        $source['total_given'],
+                        $source['net_sales'],
+                    ]);
+                }
                 fputcsv($out, []);
 
                 if ($discountSummary['below_floor_lines'] !== []) {
@@ -1115,8 +1145,11 @@ class ReportController extends Controller
             // layar kasir, jadi hanya berguna kalau bisa dibandingkan
             // berdampingan ([BL-092]).
             'sources' => [
-                'auto' => $this->upsellSummary($perType->where('type', '!=', UpsellEvent::TYPE_MANUAL)),
+                'auto' => $this->upsellSummary($perType->whereNotIn('type', [UpsellEvent::TYPE_MANUAL, UpsellEvent::TYPE_BUNDLE])),
                 'manual' => $this->upsellSummary($perType->where('type', UpsellEvent::TYPE_MANUAL)),
+                // Ditulis owner juga, tapi yang ditawarkan potongan harga
+                // ([BL-103]); mencampurnya mengaburkan kedua kolom lainnya.
+                'bundle' => $this->upsellSummary($perType->where('type', UpsellEvent::TYPE_BUNDLE)),
             ],
             // --- Bagian yang ditunda ([BL-037]) ---
             // Ringkasan di atas sudah menjawab pertanyaan utama halaman ini;

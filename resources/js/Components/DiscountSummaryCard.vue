@@ -39,12 +39,23 @@ const shareOfGross = computed(() => {
 
 const formatShare = (pct) => pct.toLocaleString('id-ID', { maximumFractionDigits: 1 }) + '%';
 
+// Diskon mana yang banyak dipakai ([BL-116] butir 3), terbesar lebih dulu.
+const sources = computed(() => props.summary.by_source ?? []);
+
 const lines = computed(() => props.summary.below_floor_lines ?? []);
 
 // Daftar baris rugi dibatasi di server untuk periode panjang. Kalau terpotong,
 // kartunya mengaku — daftar yang diam-diam terpotong membuat owner mengira
 // sudah melihat seluruhnya.
 const hiddenLines = computed(() => Math.max(0, Number(props.summary.below_floor_items ?? 0) - lines.value.length));
+
+// Aturan menyasar satu barang, tapi harga khusus bisa menyentuh puluhan.
+// Daftar lengkapnya ada di unduhan.
+const variantSummary = (source) => {
+    const names = source.variants ?? [];
+    if (names.length <= 2) return names.join(', ');
+    return `${names.slice(0, 2).join(', ')}, dan ${names.length - 2} barang lain`;
+};
 </script>
 
 <template>
@@ -66,6 +77,9 @@ const hiddenLines = computed(() => Math.max(0, Number(props.summary.below_floor_
                 <p class="text-xs text-gray-400">
                     {{ summary.items_discounted }} baris penjualan<span v-if="shareOfGross !== null"> · {{ formatShare(shareOfGross) }} dari harga normal</span>
                 </p>
+                <p v-if="Number(summary.bundle_given ?? 0) > 0" class="text-xs text-gray-400">
+                    {{ formatCurrency(summary.bundle_given) }} dari paket, {{ formatCurrency(summary.total_given - summary.bundle_given) }} potongan per barang
+                </p>
             </div>
 
             <div
@@ -84,7 +98,37 @@ const hiddenLines = computed(() => Math.max(0, Number(props.summary.below_floor_
             </div>
         </div>
 
-        <div v-if="lines.length > 0" class="mt-4 overflow-x-auto">
+        <div v-if="sources.length > 0" class="mt-5 overflow-x-auto">
+            <h4 class="mb-1 text-sm font-medium text-gray-700">Diskon yang dipakai</h4>
+            <table class="min-w-full text-sm">
+                <thead>
+                    <tr class="border-b border-gray-100">
+                        <th class="text-left py-2 px-3 text-gray-500 font-medium">Diskon</th>
+                        <th class="text-left py-2 px-3 text-gray-500 font-medium">Status</th>
+                        <th class="text-right py-2 px-3 text-gray-500 font-medium">Baris Penjualan</th>
+                        <th class="text-right py-2 px-3 text-gray-500 font-medium">Qty Terjual</th>
+                        <th class="text-right py-2 px-3 text-gray-500 font-medium">Potongan</th>
+                        <th class="text-right py-2 px-3 text-gray-500 font-medium">Tertagih</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr v-for="(source, index) in sources" :key="index" class="border-b border-gray-50">
+                        <td class="py-2.5 px-3">
+                            <span class="block font-medium text-gray-800">{{ source.label }}</span>
+                            <span class="block text-xs text-gray-500">{{ variantSummary(source) }}</span>
+                        </td>
+                        <td class="py-2.5 px-3 whitespace-nowrap text-gray-600">{{ source.status }}</td>
+                        <td class="py-2.5 px-3 text-right text-gray-700 tabular-nums">{{ source.items }}</td>
+                        <td class="py-2.5 px-3 text-right text-gray-700 tabular-nums">{{ source.qty }}</td>
+                        <td class="py-2.5 px-3 text-right whitespace-nowrap font-semibold text-gray-900 tabular-nums">−{{ formatCurrency(source.total_given) }}</td>
+                        <td class="py-2.5 px-3 text-right whitespace-nowrap text-gray-700 tabular-nums">{{ formatCurrency(source.net_sales) }}</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div v-if="lines.length > 0" class="mt-5 overflow-x-auto">
+            <h4 class="mb-1 text-sm font-medium text-gray-700">Penjualan di bawah batas untung</h4>
             <table class="min-w-full text-sm">
                 <thead>
                     <tr class="border-b border-gray-100">

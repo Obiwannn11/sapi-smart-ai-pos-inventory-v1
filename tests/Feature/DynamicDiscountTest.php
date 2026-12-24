@@ -669,6 +669,166 @@ test('laporan diskon ikut menghitung potongan yang terjadi saat offline', functi
     );
 });
 
+test('performa diskon memisahkan aturan, aturan terhapus, harga khusus, dan yang tak tercatat', function () {
+    ['tenant' => $tenant, 'owner' => $owner, 'cashier' => $cashier, 'variant' => $variant, 'cash' => $cash] = makeDiscountContext(price: 20000, cost: 5000);
+
+    // Aturan tenant lain dengan alasan yang sama tidak boleh ikut terbaca.
+    $other = makeDiscountContext(price: 20000, cost: 5000);
+    DiscountRule::factory()->create([
+        'tenant_id' => $other['tenant']->id,
+        'product_variant_id' => $other['variant']->id,
+        'percent' => 25,
+        'reason' => 'Promo lama',
+    ]);
+    actingAs($other['cashier']);
+    sellOne($other['variant'], $other['cash'], 15000)->assertSessionHas('success');
+
+    $deleted = DiscountRule::factory()->create([
+        'tenant_id' => $tenant->id,
+        'product_variant_id' => $variant->id,
+        'percent' => 25,
+        'reason' => 'Promo lama',
+    ]);
+    actingAs($cashier);
+    sellOne($variant, $cash, 15000)->assertSessionHas('success');
+    $deleted->delete();
+
+    $stopped = DiscountRule::factory()->create([
+        'tenant_id' => $tenant->id,
+        'product_variant_id' => $variant->id,
+        'percent' => 10,
+        'reason' => 'Stok menumpuk',
+    ]);
+    sellOne($variant, $cash, 36000, ['qty' => 2])->assertSessionHas('success');
+    $stopped->update(['is_active' => false]);
+
+    // Di ATAS batas untung: tanpa penyetuju, jadi dari kolom lain ia berbentuk
+    // sama persis dengan baris aturan yang sudah dihapus.
+    actingAs($owner);
+    sellOne($variant, $cash, 14000, [
+        'override_unit_price' => 14000,
+        'discount_reason' => 'Langganan lama',
+    ])->assertSessionHas('success');
+    sellOne($variant, $cash, 1000, [
+        'override_unit_price' => 1000,
+        'discount_reason' => 'Kemasan rusak',
+    ])->assertSessionHas('success');
+
+    // Baris lama, dari sebelum kolom asalnya ada.
+    sellOne($variant, $cash, 18000, [
+        'override_unit_price' => 18000,
+        'discount_reason' => 'Entah',
+    ])->assertSessionHas('success');
+    TransactionItem::where('discount_reason', 'Entah')->update(['discount_source' => null]);
+
+    get('/owner/reports/daily')->assertInertia(fn (Assert $page) => $page
+        ->loadDeferredProps('rekap', function (Assert $reload) use ($variant) {
+            $summary = $reload->toArray()['props']['discountSummary'];
+            $sources = collect($summary['by_source']);
+
+            expect($sources->map(fn ($s) => [$s['kind'], $s['label'], $s['status'], $s['items'], $s['qty'], (int) $s['total_given']])->all())
+                ->toBe([
+                    ['owner_price', 'Harga khusus dari pemilik', 'Bukan aturan', 2, 2, 25000],
+                    ['deleted_rule', 'Promo lama', 'Sudah dihapus', 1, 1, 5000],
+                    ['rule', 'Stok menumpuk', 'Dihentikan', 1, 2, 4000],
+                    ['unknown', 'Asal potongan tidak tercatat', 'Tidak diketahui', 1, 1, 2000],
+                ])
+                // Tidak ada rupiah yang hilang karena asalnya tidak dikenali.
+                ->and((float) $sources->sum('total_given'))->toBe((float) $summary['total_given'])
+                ->and($sources->sum('items'))->toBe($summary['items_discounted'])
+                ->and($sources[1]['variants'])->toBe([$variant->product->name.' - '.$variant->name]);
+
+            return $reload->etc();
+        })
+    );
+});
+
+test('status aturan mengikuti sakelar dan jendela tanggalnya', function (array $attributes, string $status) {
+    $rule = DiscountRule::factory()->make([...$attributes, 'tenant_id' => 1, 'product_variant_id' => 1]);
+
+    expect($rule->statusOn(Illuminate\Support\Carbon::parse('2026-06-15 22:00')))->toBe($status);
+})->with([
+    'tanpa tanggal' => [[], 'Masih berlaku'],
+    'hari terakhir' => [['ends_on' => '2026-06-15'], 'Masih berlaku'],
+    'lewat sehari' => [['ends_on' => '2026-06-14'], 'Sudah berakhir'],
+    'besok' => [['starts_on' => '2026-06-16'], 'Belum mulai'],
+    'dimatikan' => [['is_active' => false], 'Dihentikan'],
+]);
+
+test('asal potongan bertahan sesudah transaksi diedit', function () {
+    ['owner' => $owner, 'variant' => $variant, 'cash' => $cash] = makeDiscountContext(price: 20000, cost: 5000);
+
+    actingAs($owner);
+    sellOne($variant, $cash, 15000, ['override_unit_price' => 15000, 'discount_reason' => 'Langganan lama']);
+
+    $transaction = Transaction::first();
+
+    put("/cashier/transactions/{$transaction->id}", [
+        'items' => [['variant_id' => $variant->id, 'qty' => 2, 'modifiers' => []]],
+        'payments' => [['payment_method_id' => $cash->id, 'amount' => 30000]],
+        'reason' => 'Koreksi jumlah.',
+    ])->assertSessionHasNoErrors();
+
+    expect($transaction->fresh()->items->first()->discount_source)->toBe('owner_price');
+});
+
+test('penjualan offline mencatat asal potongannya', function () {
+    ['tenant' => $tenant, 'owner' => $owner, 'variant' => $variant, 'cash' => $cash] = makeDiscountContext(price: 20000, cost: 5000);
+
+    $rule = DiscountRule::factory()->create([
+        'tenant_id' => $tenant->id,
+        'product_variant_id' => $variant->id,
+        'percent' => 25,
+    ]);
+
+    $sell = fn (array $line) => app(TransactionService::class)->commitOffline([
+        'client_uuid' => (string) Str::uuid(),
+        'occurred_at' => now()->subHour()->toIso8601String(),
+        'items' => [[
+            'variant_id' => $variant->id,
+            'variant_name' => 'Kopi',
+            'qty' => 1,
+            'catalog_unit_price' => 20000,
+            'modifiers' => [],
+            ...$line,
+        ]],
+        'payments' => [['payment_method_id' => $cash->id, 'amount' => $line['unit_price']]],
+    ], $owner);
+
+    $sell(['unit_price' => 15000, 'discount_rule_id' => $rule->id]);
+    $sell(['unit_price' => 12000, 'override_unit_price' => 12000, 'discount_reason' => 'Kemasan rusak']);
+    $sell(['unit_price' => 9000]);
+
+    expect(TransactionItem::orderBy('id')->pluck('discount_source')->all())
+        ->toBe(['rule', 'owner_price', null]);
+});
+
+test('pengisian baris lama hanya menandai asal yang bisa dibuktikan', function () {
+    ['tenant' => $tenant, 'owner' => $owner, 'variant' => $variant] = makeDiscountContext();
+    $rule = DiscountRule::factory()->create(['tenant_id' => $tenant->id, 'product_variant_id' => $variant->id]);
+    $transaction = Transaction::factory()->create(['tenant_id' => $tenant->id, 'user_id' => $owner->id]);
+
+    $line = fn (array $columns) => $transaction->items()->create([
+        'product_variant_id' => $variant->id,
+        'variant_name' => 'Kopi',
+        'qty' => 1,
+        'unit_price' => 15000,
+        'subtotal' => 15000,
+        'discount_amount' => 5000,
+        ...$columns,
+    ]);
+
+    $byRule = $line(['discount_rule_id' => $rule->id]);
+    $belowFloor = $line(['below_floor_approved_by' => $owner->id]);
+    $ambiguous = $line(['discount_reason' => 'Promo']);
+
+    (require glob(database_path('migrations/*_backfill_discount_source_on_transaction_items.php'))[0])->up();
+
+    expect($byRule->fresh()->discount_source)->toBe('rule')
+        ->and($belowFloor->fresh()->discount_source)->toBe('owner_price')
+        ->and($ambiguous->fresh()->discount_source)->toBeNull();
+});
+
 // --- Halaman owner ---
 
 test('halaman aturan diskon hanya untuk owner', function () {

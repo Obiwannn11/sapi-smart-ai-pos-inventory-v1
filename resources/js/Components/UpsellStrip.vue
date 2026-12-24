@@ -59,7 +59,7 @@ const emit = defineEmits(['accept', 'reject', 'retract', 'shown', 'source']);
 const formatCurrency = (value) => 'Rp ' + Number(value).toLocaleString('id-ID');
 
 /**
- * Empat jenis saran, empat nada — seluruhnya token sistem desain.
+ * Lima jenis saran, lima nada — seluruhnya token sistem desain.
  *
  * Nadanya mengikuti SEBERAPA BESAR TUNTUTANNYA pada kasir:
  *
@@ -95,6 +95,14 @@ const TONE = {
         ring: 'border-primary/30 bg-primary/5',
         chip: 'bg-primary/10 text-primary',
         title: 'Pilihan pemilik',
+    },
+    // Paket ([BL-103]): garis tepinya putus-putus dan lebih tebal, seperti kupon.
+    // Bentuknya ikut berbeda, bukan hanya warnanya, karena kartu ini meminta
+    // kasir MEMILIH, bukan sekadar menjawab ya atau tidak.
+    bundle: {
+        ring: 'border-2 border-dashed border-destructive/40 bg-destructive/5',
+        chip: 'bg-destructive/10 text-destructive',
+        title: 'Paket hemat',
     },
 };
 
@@ -178,14 +186,15 @@ const goTo = (index) => {
  *
  * @param {MouseEvent} event
  * @param {'accept'|'reject'} kind
+ * @param {object|null} option pilihan paket yang diketuk ([BL-103])
  */
-const decide = (event, kind) => {
+const decide = (event, kind, option = null) => {
     const key = event.currentTarget?.dataset?.suggestionKey;
     const suggestion = visible.value.find((item) => item.key === key);
 
     if (!suggestion) return;
 
-    emit(kind, suggestion);
+    emit(kind, suggestion, option);
 };
 
 /** Nama baris keranjang yang melahirkan saran ini, bila ia punya pemicu. */
@@ -285,7 +294,7 @@ const showRegularPrice = computed(() =>
                             {{ current.label }}
                         </span>
                         <span
-                            v-if="Number(current.extra_amount) > 0"
+                            v-if="current.type !== 'bundle' && Number(current.extra_amount) > 0"
                             class="ml-auto shrink-0 text-xs font-bold text-primary @2xl:hidden"
                         >
                             <span v-if="showRegularPrice" class="mr-1 font-normal text-muted-foreground line-through">{{ formatCurrency(current.suggested_variant_regular_price) }}</span>
@@ -304,7 +313,7 @@ const showRegularPrice = computed(() =>
 
                 <!-- Tengah: harga, cukup besar untuk dibaca dari jarak meja -->
                 <span
-                    v-if="Number(current.extra_amount) > 0"
+                    v-if="current.type !== 'bundle' && Number(current.extra_amount) > 0"
                     class="hidden shrink-0 text-lg font-bold tabular-nums text-primary @2xl:block"
                 >
                     <span v-if="showRegularPrice" class="mr-1.5 text-sm font-normal text-muted-foreground line-through">{{ formatCurrency(current.suggested_variant_regular_price) }}</span>
@@ -313,8 +322,41 @@ const showRegularPrice = computed(() =>
 
                 <!-- Kanan: keputusan. Kunci sarannya dibekukan di tombol saat
                      dirender — lihat `decide()`. -->
-                <div class="mt-2.5 @2xl:mt-0">
-                    <div class="flex gap-2">
+                <div :class="['mt-2.5 @2xl:mt-0', current.type === 'bundle' ? '@2xl:col-span-2' : '']">
+                    <!-- Paket: tiap pilihan adalah tombol terimanya sendiri. Yang
+                         ditulis total SEBENARNYA, termasuk bila barang pemicunya
+                         sedang berdiskon. -->
+                    <div v-if="current.type === 'bundle'" class="space-y-1.5">
+                        <button
+                            v-for="option in current.options"
+                            :key="option.rule_id"
+                            type="button"
+                            :disabled="disabled"
+                            :data-suggestion-key="current.key"
+                            class="flex w-full items-center gap-3 rounded-lg bg-primary px-3 py-2.5 text-left text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 active:scale-[0.98] disabled:opacity-40"
+                            @click="decide($event, 'accept', option)"
+                        >
+                            <span class="min-w-0 flex-1 break-words">
+                                + {{ option.name }}
+                                <span v-if="current.options.length > 1" class="block font-normal">{{ option.note }}</span>
+                            </span>
+                            <span class="shrink-0 text-right tabular-nums">
+                                Berdua {{ formatCurrency(option.total) }}
+                                <span class="block font-normal">hemat {{ formatCurrency(option.saving) }}</span>
+                            </span>
+                        </button>
+                        <button
+                            type="button"
+                            :disabled="disabled"
+                            :data-suggestion-key="current.key"
+                            class="w-full rounded-lg border border-border bg-card px-3 py-2.5 text-xs font-semibold text-muted-foreground transition hover:bg-muted active:scale-[0.98] disabled:opacity-40"
+                            @click="decide($event, 'reject')"
+                        >
+                            Ditolak
+                        </button>
+                    </div>
+
+                    <div v-else class="flex gap-2">
                         <button
                             type="button"
                             :disabled="disabled"

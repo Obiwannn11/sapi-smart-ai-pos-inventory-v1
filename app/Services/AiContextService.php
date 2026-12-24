@@ -39,13 +39,12 @@ class AiContextService
         $revenue = (float) (clone $completed)->sum('total_amount');
         $count = (clone $completed)->count();
 
-        // Dikelompokkan per produk DAN varian, bukan per `variant_name` saja.
-        // Kolom itu hanya berisi nama variannya ("Hot", "Single", "Plain"),
-        // dan nama yang sama dipakai ulang lintas produk — mengelompokkan
-        // padanya menjumlahkan Cafe Latte "Hot" dengan Kopi Susu "Hot" jadi
-        // satu baris. Model lalu menalar di atas angka gabungan itu dan
-        // menyebut "Hot" sebagai barang terlaris, sesuatu yang tidak ada di
-        // katalog mana pun.
+        // Dikelompokkan per id varian, dengan nama dari katalog. Nama varian
+        // ("Hot", "Single", "Plain") dipakai ulang lintas produk, jadi
+        // mengelompokkan padanya melebur Cafe Latte "Hot" dengan Kopi Susu
+        // "Hot". `transaction_items.variant_name` juga tidak bisa dipakai: ia
+        // teks struk yang bentuknya beda per jalur ("Plain" dan "Croissant -
+        // Plain"), sehingga satu varian terpecah jadi dua baris ([BL-117]).
         $topProducts = TransactionItem::query()
             ->join('product_variants', 'product_variants.id', '=', 'transaction_items.product_variant_id')
             ->join('products', 'products.id', '=', 'product_variants.product_id')
@@ -53,9 +52,9 @@ class AiContextService
                 $q->where('status', Transaction::STATUS_COMPLETED)
                     ->whereEffectiveBetween($from, $to);
             })
-            ->selectRaw('products.name as product_name, transaction_items.variant_name')
+            ->selectRaw('products.name as product_name, product_variants.name as variant_name')
             ->selectRaw('SUM(transaction_items.qty) as qty, SUM(transaction_items.subtotal) as revenue')
-            ->groupBy('products.name', 'transaction_items.variant_name')
+            ->groupBy('products.id', 'products.name', 'product_variants.id', 'product_variants.name')
             ->orderByDesc('qty')
             ->take(10)
             ->get();

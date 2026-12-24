@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\UpsellEvent;
 use App\Services\Upsell\UpsellIndexBuilder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -28,6 +29,11 @@ class ApiUpsellController extends Controller
         $validated = $request->validate([
             'variant_ids' => 'required|array|min:1|max:50',
             'variant_ids.*' => 'required|integer',
+
+            // Jawaban pelanggan atas saran sebelumnya di keranjang ini. Opsional:
+            // klien yang tidak mengirimnya mendapat perilaku lama ([BL-114]).
+            ...$this->answerRules('accepted'),
+            ...$this->answerRules('rejected'),
         ]);
 
         $tenant = $request->user()?->tenant;
@@ -40,7 +46,45 @@ class ApiUpsellController extends Controller
 
         return response()->json([
             'success' => true,
-            'suggestions' => $this->upsellIndexBuilder->forCart($tenant, $variantIds),
+            'suggestions' => $this->upsellIndexBuilder->forCart(
+                $tenant,
+                $variantIds,
+                $this->answers($validated['accepted'] ?? []),
+                $this->answers($validated['rejected'] ?? []),
+            ),
         ]);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function answerRules(string $field): array
+    {
+        return [
+            $field => 'nullable|array|max:20',
+            "{$field}.*.type" => 'required|string|in:'.implode(',', UpsellEvent::types()),
+            "{$field}.*.trigger_variant_id" => 'nullable|integer',
+            "{$field}.*.suggested_variant_id" => 'nullable|integer',
+            "{$field}.*.suggested_modifier_id" => 'nullable|integer',
+        ];
+    }
+
+    /**
+     * Aturan `integer` meloloskan "12" sebagai string, sedangkan pencocokan
+     * dengan isi keranjang memakai perbandingan ketat.
+     *
+     * @param  array<int, array<string, mixed>>  $answers
+     * @return list<array{type: string, trigger_variant_id: ?int, suggested_variant_id: ?int, suggested_modifier_id: ?int}>
+     */
+    private function answers(array $answers): array
+    {
+        $toId = fn (mixed $id): ?int => $id === null ? null : (int) $id;
+
+        return array_values(array_map(fn (array $answer) => [
+            'type' => $answer['type'],
+            'trigger_variant_id' => $toId($answer['trigger_variant_id'] ?? null),
+            'suggested_variant_id' => $toId($answer['suggested_variant_id'] ?? null),
+            'suggested_modifier_id' => $toId($answer['suggested_modifier_id'] ?? null),
+        ], $answers));
     }
 }

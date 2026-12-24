@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue';
 import { BUSINESS_TZ } from '@/support/date';
+import { itemDiscount } from '@/support/discount';
 import { receiptTotals, serviceChargeLine, taxLine } from '@/support/tax';
 
 const props = defineProps({
@@ -136,6 +137,11 @@ const print = () => emit('print');
                                     <p class="font-medium text-gray-800 leading-tight">{{ item.variant_name }}</p>
                                     <p class="text-xs text-gray-400 mt-0.5">
                                         {{ item.qty }} × {{ formatCurrency(item.unit_price) }}
+                                    </p>
+                                    <!-- Barang yang sama bisa jadi dua baris dengan harga
+                                         berbeda; tanpa sebabnya ia terbaca salah hitung. -->
+                                    <p v-if="itemDiscount(item)" class="text-xs text-success mt-0.5">
+                                        {{ itemDiscount(item).label }}, hemat {{ formatCurrency(itemDiscount(item).amount) }}
                                     </p>
                                     <div v-if="item.modifiers && item.modifiers.length > 0" class="mt-0.5 space-y-0.5">
                                         <p

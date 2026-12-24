@@ -287,6 +287,20 @@ Route::middleware(['auth', 'tenant', 'role:owner'])
         Route::delete('discount-rules/{discountRule}', [\App\Http\Controllers\Owner\DiscountRuleController::class, 'destroy'])
             ->name('discount-rules.destroy');
 
+        // Paket bundling berdiskon ([BL-103]). Owner-eksklusif: keputusan harga.
+        Route::get('bundle-rules', [\App\Http\Controllers\Owner\BundleRuleController::class, 'index'])
+            ->name('bundle-rules.index');
+        Route::post('bundle-rules', [\App\Http\Controllers\Owner\BundleRuleController::class, 'store'])
+            ->name('bundle-rules.store');
+        Route::put('bundle-rules/{bundleRule}', [\App\Http\Controllers\Owner\BundleRuleController::class, 'update'])
+            ->name('bundle-rules.update');
+        Route::post('bundle-rules/{bundleRule}/toggle', [\App\Http\Controllers\Owner\BundleRuleController::class, 'toggle'])
+            ->name('bundle-rules.toggle');
+        Route::post('bundle-rules/{bundleRule}/reconfirm', [\App\Http\Controllers\Owner\BundleRuleController::class, 'reconfirm'])
+            ->name('bundle-rules.reconfirm');
+        Route::delete('bundle-rules/{bundleRule}', [\App\Http\Controllers\Owner\BundleRuleController::class, 'destroy'])
+            ->name('bundle-rules.destroy');
+
         // Aturan saran jual buatan owner ([BL-074]).
         //
         // Owner-eksklusif, bukan modul RBAC baru: memilih barang mana yang

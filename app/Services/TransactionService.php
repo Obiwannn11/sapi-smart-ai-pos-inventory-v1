@@ -9,8 +9,12 @@ use App\Models\PaymentMethod;
 use App\Models\ProductVariant;
 use App\Models\Tenant;
 use App\Models\Transaction;
+use App\Models\TransactionItem;
 use App\Models\UpsellEvent;
 use App\Models\User;
+use App\Services\Bundle\BundleAllocator;
+use App\Services\Bundle\BundleService;
+use App\Services\Bundle\OfflineBundleVerifier;
 use App\Services\Queue\QueueNumberAllocator;
 use App\Services\Upsell\UpsellEventRecorder;
 use Illuminate\Support\Carbon;
@@ -27,6 +31,9 @@ class TransactionService
         private PaymentProofService $paymentProofs,
         private DiscountService $discounts,
         private TaxCalculator $tax,
+        private BundleService $bundles,
+        private BundleAllocator $bundleAllocator,
+        private OfflineBundleVerifier $offlineBundles,
     ) {}
 
     /**
@@ -615,6 +622,7 @@ class TransactionService
 
         $tenant = $transaction->tenant ?? Tenant::find($transaction->tenant_id);
         $user = Auth::user();
+        $lines = [];
 
         foreach ($items as $item) {
             // Lock row variant untuk mencegah race condition
@@ -645,7 +653,28 @@ class TransactionService
             // Harga tetap datang dari SERVER, tidak pernah dari klien — yang
             // berubah sejak [BL-018] hanyalah bahwa "harga server" kini bisa
             // berarti harga berdiskon, bukan selalu harga katalog.
-            $pricing = $this->resolveItemPrice($variant, $item, $tenant, $user);
+            $lines[] = [
+                'source' => count($lines),
+                'trigger' => null,
+                'item' => $item,
+                'variant' => $variant,
+                'pricing' => $this->resolveItemPrice($variant, $item, $tenant, $user),
+            ];
+        }
+
+        // Potongan paket baru bisa dihitung SESUDAH seluruh keranjang diketahui
+        // ([BL-103]): ia lahir dari kombinasi, bukan dari satu baris. Pesanan
+        // mandiri belum menawarkannya, jadi belum pula menagihnya.
+        if ($deductStock && $tenant) {
+            $lines = $this->applyBundles($lines, $tenant);
+        }
+
+        $deductedVariants = [];
+        $firstItemOfLine = [];
+        $bundleLinks = [];
+
+        foreach ($lines as $line) {
+            ['item' => $item, 'variant' => $variant, 'pricing' => $pricing] = $line;
 
             $unitPrice = $pricing['price'];
             $subtotal = ($unitPrice * $item['qty']);
@@ -680,6 +709,12 @@ class TransactionService
                 ...$pricing['columns'],
             ]);
 
+            $firstItemOfLine[$line['source']] ??= $txItem->id;
+
+            if ($line['trigger'] !== null) {
+                $bundleLinks[] = [$txItem, $line['trigger']];
+            }
+
             // Simpan modifier snapshots (from DB values)
             foreach ($resolvedModifiers as $modifier) {
                 $txItem->modifiers()->create([
@@ -700,6 +735,14 @@ class TransactionService
                 // [BL-022]. Keputusan pemilik 2026-09-15: kasir boleh
                 // mengonfirmasi, dengan alasan tertulis.
                 $expiredReason = trim((string) ($item['expired_confirmation_reason'] ?? ''));
+
+                // Baris yang dipecah paket mengurangi varian yang sama dua kali;
+                // instance yang dibaca sebelum pengurangan pertama sudah basi.
+                if (isset($deductedVariants[$variant->id])) {
+                    $variant = ProductVariant::findOrFail($variant->id);
+                }
+
+                $deductedVariants[$variant->id] = true;
 
                 $taken = $this->stockService->deduct(
                     $variant,
@@ -722,7 +765,63 @@ class TransactionService
             }
         }
 
+        // Ditulis terakhir: baris pemicu boleh berada SESUDAH pasangannya di
+        // keranjang, jadi id-nya baru lengkap di sini.
+        foreach ($bundleLinks as [$txItem, $triggerLine]) {
+            $txItem->update(['bundle_trigger_item_id' => $firstItemOfLine[$triggerLine]]);
+        }
+
         return $totalAmount;
+    }
+
+    /**
+     * Terapkan paket pada baris yang harganya sudah diselesaikan satu per satu.
+     *
+     * Baris pasangan yang hanya sebagian unitnya berpasangan DIPECAH, karena
+     * `unit_price` dan `discount_amount` berlaku per unit: satu baris berisi
+     * tiga Teh dengan satu yang berpotongan tidak punya harga satuan yang benar.
+     *
+     * @param  list<array{source: int, trigger: ?int, item: array<string, mixed>, variant: ProductVariant, pricing: array{price: float, columns: array<string, mixed>}}>  $lines
+     * @return list<array{source: int, trigger: ?int, item: array<string, mixed>, variant: ProductVariant, pricing: array{price: float, columns: array<string, mixed>}}>
+     */
+    private function applyBundles(array $lines, Tenant $tenant): array
+    {
+        $offers = $this->bundles->offers($tenant, collect($lines)->pluck('variant')->keyBy('id'));
+
+        if ($offers === []) {
+            return $lines;
+        }
+
+        $pieces = $this->bundleAllocator->allocate(
+            array_map(fn (array $line) => [
+                'variant_id' => $line['variant']->id,
+                'qty' => (int) $line['item']['qty'],
+                // Harga khusus sudah diputuskan owner untuk baris itu; paket
+                // tidak menimpanya, tapi barangnya tetap boleh memicu.
+                'own_price' => ($line['item']['override_unit_price'] ?? null) === null
+                    ? (float) $line['pricing']['price']
+                    : null,
+            ], $lines),
+            $offers,
+        );
+
+        $split = [];
+
+        foreach ($lines as $index => $line) {
+            foreach ($pieces[$index] as $piece) {
+                $split[] = [
+                    ...$line,
+                    'trigger' => $piece['trigger_line'],
+                    'item' => [...$line['item'], 'qty' => $piece['qty']],
+                    'pricing' => $piece['offer'] === null ? $line['pricing'] : [
+                        'price' => (float) $piece['offer']['price'],
+                        'columns' => $this->bundles->trailColumns($piece['offer'], $line['variant']),
+                    ],
+                ];
+            }
+        }
+
+        return $split;
     }
 
     /**
@@ -794,6 +893,7 @@ class TransactionService
                 'columns' => [
                     ...$base,
                     'discount_amount' => round($catalog - $override, 2),
+                    'discount_source' => TransactionItem::DISCOUNT_SOURCE_OWNER_PRICE,
                     'discount_reason' => $reason,
                     // Diisi HANYA saat benar-benar menembus lantai. NULL-nya
                     // inilah yang memisahkan "diskon biasa" dari "yang
@@ -817,6 +917,7 @@ class TransactionService
                 ...$base,
                 'discount_amount' => $pricing['discount'],
                 'discount_rule_id' => $pricing['rule']->id,
+                'discount_source' => TransactionItem::DISCOUNT_SOURCE_RULE,
                 // Alasan aturannya DISALIN ke barisnya, bukan cuma dirujuk:
                 // aturan bisa disunting atau dihapus, dan laporan bulan lalu
                 // harus tetap bisa menjelaskan dirinya sendiri.
@@ -827,9 +928,10 @@ class TransactionService
 
     /**
      * Apakah harga yang dibayar offline cocok dengan salah satu harga yang sah
-     * hari ini — katalog atau berdiskon ([BL-018] poin 7)?
+     * pada hari PENJUALANNYA — katalog atau berdiskon ([BL-018] poin 7,
+     * [BL-103] K2)? Diskon yang berakhir sebelum perangkat tersambung tetap sah.
      */
-    private function matchesAnyValidPrice(ProductVariant $variant, ?Tenant $tenant, float $paid): bool
+    private function matchesAnyValidPrice(ProductVariant $variant, ?Tenant $tenant, float $paid, Carbon $occurredAt): bool
     {
         if ($this->amountsMatch((float) $variant->price, $paid)) {
             return true;
@@ -840,7 +942,7 @@ class TransactionService
         }
 
         return $this->amountsMatch(
-            $this->discounts->priceFor($variant, $tenant)['price'],
+            $this->discounts->priceFor($variant, $tenant, on: $occurredAt)['price'],
             $paid,
         );
     }
@@ -969,7 +1071,7 @@ class TransactionService
                 'table_number' => $data['table_number'] ?? null,
             ]);
 
-            [$baseAmount, $needsReview] = $this->processOfflineItems(
+            [$baseAmount, $needsReview, $reviewReasons] = $this->processOfflineItems(
                 $transaction,
                 $data['items'],
                 $tenantId,
@@ -1003,6 +1105,7 @@ class TransactionService
             $transaction->update($taxColumns + [
                 'change_amount' => max(0, $totalPaid - $totalAmount),
                 'sync_status' => $needsReview ? Transaction::SYNC_NEEDS_REVIEW : null,
+                'sync_review_reasons' => $reviewReasons === [] ? null : $reviewReasons,
             ]);
 
             // Jalur pembuat pembayaran KETIGA, dan satu-satunya yang tidak
@@ -1040,7 +1143,7 @@ class TransactionService
     /**
      * Simpan item offline + deduct stok optimistik.
      *
-     * @return array{0: float, 1: bool} [totalAmount, needsReview]
+     * @return array{0: float, 1: bool, 2: list<array{code: string, name: string}>} [totalAmount, needsReview, alasan spesifik]
      */
     private function processOfflineItems(Transaction $transaction, array $items, int $tenantId, Carbon $occurredAt, User $cashier): array
     {
@@ -1049,7 +1152,15 @@ class TransactionService
         $totalAmount = 0;
         $needsReview = false;
 
-        foreach ($items as $line) {
+        // Klaim paket dinilai atas SELURUH isi struk sekaligus: sah tidaknya
+        // bergantung pada ada tidaknya barang pemicu di baris lain ([BL-103]).
+        $bundleClaims = $tenant ? $this->offlineBundles->verify($tenant, $items, $occurredAt) : [];
+        $reviewReasons = [];
+        $itemIds = [];
+        $bundleLinks = [];
+
+        foreach ($items as $index => $line) {
+            $bundle = $bundleClaims[$index] ?? null;
             $qty = (int) ($line['qty'] ?? 0);
 
             if ($qty < 1) {
@@ -1098,7 +1209,7 @@ class TransactionService
             // ditandai, termasuk harga yang lebih murah dari yang mana pun —
             // sebuah snapshot katalog yang basi persis terlihat begitu, dan
             // memang harus sampai ke meja owner.
-            if (! $this->matchesAnyValidPrice($variant, $tenant, $unitPrice)) {
+            if ($bundle === null && ! $this->matchesAnyValidPrice($variant, $tenant, $unitPrice, $occurredAt)) {
                 $needsReview = true;
             }
 
@@ -1111,7 +1222,19 @@ class TransactionService
                 $line,
                 $unitPrice,
                 $cashier,
+                $occurredAt,
             );
+
+            if ($bundle !== null) {
+                $trailColumns = [...$trailColumns, ...$bundle['columns']];
+
+                foreach ($bundle['reasons'] as $code) {
+                    $reviewReasons[] = ['code' => $code, 'name' => $line['variant_name']];
+                }
+
+                $trailNeedsReview = $trailNeedsReview || $bundle['reasons'] !== [];
+            }
+
             $needsReview = $needsReview || $trailNeedsReview;
 
             // Deduct OPTIMISTIK — sengaja tidak lewat StockService::deduct(), yang
@@ -1168,6 +1291,12 @@ class TransactionService
                 ...$expiredColumns,
             ]);
 
+            $itemIds[$index] = $txItem->id;
+
+            if (($bundle['trigger_line'] ?? null) !== null) {
+                $bundleLinks[] = [$txItem, $bundle['trigger_line']];
+            }
+
             foreach ($resolvedModifiers as $modifier) {
                 $txItem->modifiers()->create([
                     'modifier_id' => $modifier['id'],
@@ -1179,7 +1308,11 @@ class TransactionService
             $totalAmount += $subtotal;
         }
 
-        return [$totalAmount, $needsReview];
+        foreach ($bundleLinks as [$txItem, $triggerIndex]) {
+            $txItem->update(['bundle_trigger_item_id' => $itemIds[$triggerIndex]]);
+        }
+
+        return [$totalAmount, $needsReview, $reviewReasons];
     }
 
     /**
@@ -1202,7 +1335,7 @@ class TransactionService
      * @param  array<string, mixed>  $line
      * @return array{0: array<string, mixed>, 1: bool} [kolom jejak, perlu ditinjau]
      */
-    private function offlineDiscountTrail(ProductVariant $variant, ?Tenant $tenant, array $line, float $unitPrice, User $cashier): array
+    private function offlineDiscountTrail(ProductVariant $variant, ?Tenant $tenant, array $line, float $unitPrice, User $cashier, Carbon $occurredAt): array
     {
         if (! $tenant) {
             return [[], false];
@@ -1234,6 +1367,7 @@ class TransactionService
             // sedang tidak tersambung dan payload yang ia susun sendiri.
             if ($cashier->isOwner() && $reason !== '') {
                 return [$columns + [
+                    'discount_source' => TransactionItem::DISCOUNT_SOURCE_OWNER_PRICE,
                     'discount_reason' => $reason,
                     'below_floor_approved_by' => $cashier->id,
                 ], $needsReview];
@@ -1245,11 +1379,12 @@ class TransactionService
             return [$columns, true];
         }
 
-        $rule = $this->offlineDiscountRule($variant, $tenant, $line, $unitPrice);
+        $rule = $this->offlineDiscountRule($variant, $tenant, $line, $unitPrice, $occurredAt);
 
         if ($rule !== null) {
             return [$columns + [
                 'discount_rule_id' => $rule->id,
+                'discount_source' => TransactionItem::DISCOUNT_SOURCE_RULE,
                 'discount_reason' => $rule->reason,
             ], $needsReview];
         }
@@ -1269,7 +1404,7 @@ class TransactionService
      *
      * @param  array<string, mixed>  $line
      */
-    private function offlineDiscountRule(ProductVariant $variant, Tenant $tenant, array $line, float $unitPrice): ?DiscountRule
+    private function offlineDiscountRule(ProductVariant $variant, Tenant $tenant, array $line, float $unitPrice, Carbon $occurredAt): ?DiscountRule
     {
         $claimed = $line['discount_rule_id'] ?? null;
 
@@ -1287,7 +1422,7 @@ class TransactionService
         // Perangkat yang antreannya terisi sebelum fitur ini ada tidak menyebut
         // aturan sama sekali. Bila harga yang dibayar sama persis dengan harga
         // berdiskon yang berlaku, aturannya bisa ditemukan sendiri.
-        $pricing = $this->discounts->priceFor($variant, $tenant);
+        $pricing = $this->discounts->priceFor($variant, $tenant, on: $occurredAt);
 
         return $pricing['rule'] !== null && $this->amountsMatch((float) $pricing['price'], $unitPrice)
             ? $pricing['rule']

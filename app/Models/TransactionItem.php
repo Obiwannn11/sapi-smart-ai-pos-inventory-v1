@@ -8,6 +8,15 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class TransactionItem extends Model
 {
+    /** Potongan dari aturan diskon — tetap begitu sesudah aturannya dihapus. */
+    public const DISCOUNT_SOURCE_RULE = 'rule';
+
+    /** Harga khusus yang diketik owner, di atas maupun di bawah batas untung. */
+    public const DISCOUNT_SOURCE_OWNER_PRICE = 'owner_price';
+
+    /** Potongan paket bundling ([BL-103]) — tanpa `discount_rule_id`. */
+    public const DISCOUNT_SOURCE_BUNDLE = 'bundle';
+
     public $timestamps = false;
 
     protected $fillable = [
@@ -16,8 +25,10 @@ class TransactionItem extends Model
         // Jejak potongan ([BL-018]). `unit_price` tetap berarti "yang
         // benar-benar dibayar"; yang di bawah ini konteks yang membuatnya bisa
         // dipertanggungjawabkan berbulan-bulan kemudian.
-        'original_unit_price', 'discount_amount', 'discount_rule_id', 'discount_reason',
+        'original_unit_price', 'discount_amount', 'discount_rule_id', 'discount_source', 'discount_reason',
         'cost_price_at_sale', 'margin_floor_at_sale', 'below_floor_approved_by',
+        // Paket yang memotong baris ini, dan baris pemicunya ([BL-103]).
+        'bundle_rule_id', 'bundle_trigger_item_id', 'bundle_label',
         // Jejak penjualan barang yang sudah kedaluwarsa ([BL-108]).
         'expired_qty', 'expiry_date_at_sale', 'expired_sale_confirmed_by', 'expired_sale_reason',
     ];
@@ -73,6 +84,16 @@ class TransactionItem extends Model
     public function discountRule(): BelongsTo
     {
         return $this->belongsTo(DiscountRule::class);
+    }
+
+    public function bundleRule(): BelongsTo
+    {
+        return $this->belongsTo(BundleRule::class)->withTrashed();
+    }
+
+    public function bundleTrigger(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'bundle_trigger_item_id');
     }
 
     public function belowFloorApprover(): BelongsTo

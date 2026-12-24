@@ -61,6 +61,12 @@ Satu baris per entri, urut dari terbaru — sama dengan urutan isinya di bawah. 
 
 | Tanggal | Tipe | Area | Judul |
 |---|---|---|---|
+| 2026-12-24 | ADDITION | Kasir / Diskon | Paket Hemat: Harga Paket Ditulis Pemilik, Berlaku Otomatis di Kasir, dan Tetap Tertelusur Saat Offline (BL-103 Butir 2c) |
+| 2026-12-24 | ADDITION | AI | AI Bisa Membaca Foto dan Menyimpan Usulan yang Menunggu Keputusan Manusia (BL-106) |
+| 2026-12-24 | ADDITION | Laporan | Performa per Aturan Diskon, dan Kolom Harga Normal serta Potongan di Excel (BL-116 Butir 3) |
+| 2026-12-24 | HOTFIX | Self-Order / Upsell | Saran Jual Self-Order Berhenti Beranak-Pinak — API Menerima Jawaban Pelanggan atas Saran Sebelumnya (BL-114) |
+| 2026-12-24 | HOTFIX | AI / Kasir | Satu Varian Berhenti Terbaca Dua Baris oleh AI, dan Edit Transaksi Berhenti Mengganti Nama Barang di Struk (BL-117) |
+| 2026-12-24 | HOTFIX | Data Demo | Seeder Demo Menulis Subtotal Penjualannya — Toko Demo yang Sehat Berhenti Terbaca Rugi (BL-113) |
 | 2026-12-11 | HOTFIX | API | Tutup Kas Mobile Memakai Rekonsiliasi yang Sama dengan Web — Tidak Lagi Menghitung Uang Kasir Lain dan Penjualan Offline Kemarin (BL-028) |
 | 2026-09-17 | DECISION | Saran Jual | Jenis Saran Berhenti Berganti Nama di Tengah Jalan dari Laporan ke Setelan |
 | 2026-09-17 | DECISION | Harga | Satu Nama untuk Harga Terendah: "Lantai Untung" Jadi "Batas Untung" di Seluruh Layar Pemilik |
@@ -301,6 +307,140 @@ Satu baris per entri, urut dari terbaru — sama dengan urutan isinya di bawah. 
 ---
 
 ## Revision History
+
+### [ADDITION] Paket Hemat: Harga Paket Ditulis Pemilik, Berlaku Otomatis di Kasir, dan Tetap Tertelusur Saat Offline (BL-103 Butir 2c)
+- **Tanggal:** 2026-12-24
+- **Fase Terkait:** Di Luar Fase — menutup `[BL-103]` beserta potongan paket di `[BL-116]` butir 4
+- **Dampak:** Kasir (online dan offline), edit transaksi, struk (layar, printer, API mobile), strip saran, laporan harian dan bulanan, satu halaman owner baru.
+- **Breaking Change:** Tidak. API mobile mendapat satu kolom tambahan, `bundle_label`. **Migrasinya wajib jalan bersama kodenya:** penjualan kini menulis kolom-kolom barunya.
+- **Deskripsi:** Owner menulis harga untuk dua barang ("Nasi Goreng + Teh Manis Rp 25.000") di halaman **Paket Hemat**. Begitu keduanya ada di keranjang, barang pasangannya dipotong otomatis, dari tombol mana pun ia masuk. Struk mencetak "Paket Nasi Goreng + Teh Manis −Rp 3.000".
+- **Yang dijamin:**
+  1. **Yang dikutip layar sama dengan yang ditagih server.** Pemasangannya ditulis dua kali (`BundleAllocator` dan `support/bundle.js`), dan tes menjalankan keduanya terhadap 300 keranjang acak yang sama.
+  2. **Satu unit pemicu untuk satu paket**, penghematan terbesar menang. Layar menyebut paket mana yang dipakai dan kenapa sisanya harga normal.
+  3. **Tidak bertumpuk dengan diskon barangnya sendiri.** Yang lebih besar berlaku; kalau sama besar, diskonnya yang tercatat dan kartunya tidak tampil.
+  4. **Potongan gugur bersama pemicunya**, di keranjang, di edit transaksi, dan di sinkronisasi. Edit memakai harga paket yang beku di penjualannya, dan tidak pernah menambahkan paket baru.
+- **Batas untung:** harga di bawahnya hanya tersimpan sesudah owner mencentang peringatan yang menyebut batas dan selisihnya; siapa dan kapan ikut tersimpan. Kalau modal naik sesudahnya, harga paket ditahan di batas yang baru sampai owner menyetujuinya lagi dari daftar.
+- **Offline:** harga yang sudah dibayar tidak pernah diubah. Paket dinilai menurut versi yang berlaku **saat penjualan terjadi**, begitu pula diskon per barang (K2). Yang tidak cocok masuk Koreksi Offline dengan kalimat sebabnya. Sesudah hari usaha berganti, perangkat yang masih terputus kembali ke harga normal dan memberi tahu kasir (K3).
+- **Keputusan kecil saat dikerjakan:**
+  1. Satu barang bisa jadi dua baris transaksi bila hanya sebagian unitnya masuk paket. Alternatifnya, harga rata-rata, membuat angka yang tidak ada di menu.
+  2. Mematikan saklar "Paket hemat" di Cara Kerja Sistem hanya menghentikan kartunya. Potongannya berhenti dari halaman Paket Hemat.
+  3. Kartu paket punya kolom sendiri di laporan Saran Jual, bukan ikut "Otomatis": yang menulisnya owner.
+  4. Barang berharga khusus dari owner tidak ditimpa paket, tapi tetap boleh jadi pemicu.
+- **Ikut diperbaiki:** snapshot katalog offline tidak menyimpan pengaturan service charge, sehingga perangkat yang dibuka dalam keadaan terputus menghitung total tanpa service charge.
+- **Yang tidak dikerjakan:** paket di self-order (keputusan pemilik 2026-09-16: belum).
+- **File Terdampak:**
+  - `app/Services/Bundle/` — baru: `BundleAllocator`, `BundleService`, `BundleRuleWriter`, `OfflineBundleVerifier`
+  - `app/Models/BundleRule.php`, `app/Models/BundleRuleVersion.php`, `app/Http/Controllers/Owner/BundleRuleController.php`, `app/Http/Requests/StoreBundleRuleRequest.php`, `resources/js/Pages/Owner/BundleRules/Index.vue` — baru
+  - `app/Services/TransactionService.php`, `app/Services/TransactionEditService.php`, `app/Services/DiscountService.php`, `app/Http/Requests/StoreTransactionRequest.php`, `app/Http/Requests/SyncOfflineTransactionsRequest.php`
+  - `app/Services/Upsell/Strategies/BundleStrategy.php` (baru), `app/Services/Upsell/UpsellIndexBuilder.php`, `app/Services/Upsell/Suggestion.php`, `app/Services/Upsell/RuleOutcomeResolver.php`
+  - `resources/js/support/bundle.js` (baru), `resources/js/Pages/Cashier/POS.vue`, `resources/js/Components/CartItem.vue`, `resources/js/Components/UpsellStrip.vue`, `resources/js/Components/TransactionEditModal.vue`, `resources/js/Components/TransactionSuccessModal.vue`, `resources/js/composables/useUpsell.js`, `resources/js/composables/useCatalogCache.js`
+  - `resources/js/support/discount.js`, `resources/js/services/escpos.js`, `resources/js/Components/ReceiptModal.vue`, `app/Http/Controllers/Api/V1/Mobile/MobileTransactionController.php`, `resources/views/public/api-docs.blade.php`, `docs/phases-2/API-DOCS-Mobile.md`
+  - `app/Http/Controllers/Owner/ReportController.php`, `app/Services/Reports/DiscountPerformance.php`, `app/Services/Reports/MonthlyReportWorkbook.php`, `app/Http/Controllers/Owner/OfflineReviewController.php`
+  - `database/migrations/2026_12_24_191000_create_bundle_rules_table.php`, `database/migrations/2026_12_24_191004_add_bundle_columns_to_transaction_items_table.php`, `database/migrations/2026_12_24_191008_add_upsell_bundle_enabled_to_tenants_table.php`
+  - `tests/Feature/Bundle/BundleAllocatorTest.php`, `tests/Feature/Bundle/BundleSaleTest.php`
+
+### [ADDITION] AI Bisa Membaca Foto dan Menyimpan Usulan yang Menunggu Keputusan Manusia (BL-106)
+- **Tanggal:** 2026-12-24
+- **Fase Terkait:** Di Luar Fase
+- **Dampak:** Migration | Model | Service
+- **Breaking Change:** Tidak
+- **Deskripsi:** Fondasi bagi foto struk jadi restock (`[BL-107]`), tanpa layar dan tanpa rute.
+  1. **Keempat provider menerima gambar dan membalas JSON.** `AiProvider::extract()` mengirim lampiran beserta JSON Schema. Balasan yang terpotong, ditolak model, atau bukan objek JSON berakhir sebagai galat, bukan data.
+  2. **Empat tabel:** `ai_conversations`, `ai_messages`, `ai_message_attachments`, `ai_proposals`. Panggilan gagal juga tercatat, beserta balasan mentahnya bila ada.
+  3. **AI hanya mengusulkan.** `AiAttachmentReader` menyimpan usulan `pending`; `AiProposalService` satu-satunya yang memutuskannya. Penulisannya tetap lewat service yang ada, di transaksi yang sama dengan pencatatan nasib usulannya.
+  4. **Tautan dua arah.** `ai_proposals.subject` menunjuk baris yang tertulis, dan `StockMovement::aiProposal()` menunjuk balik sampai ke fotonya.
+- **Keputusan bentuk:**
+  - Satu usulan = satu baris struk, bukan satu struk. Manusia memutuskan tiap baris sendiri, dan hanya begitu "seberapa sering AI-nya benar" bisa dihitung.
+  - Usulan asli tidak pernah ditimpa. Yang disetujui disimpan terpisah di `applied_payload`; bila berbeda, statusnya `edited`, bukan `applied`.
+  - Satu baris yang tidak sah menggugurkan seluruh balasan. Baris yang dibuang diam-diam akan terbaca sebagai struk yang lebih pendek.
+  - Varian yang cocok tidak diminta dari model; pencocokan tetap kerja manusia (`[BL-107]`).
+- **Yang belum ada:** penghitungan kuota (satuannya keputusan `[BL-107]`), voice note, dan uji terhadap provider sungguhan. Tesnya memakai balasan palsu.
+- **File Terdampak:**
+  - `app/Services/Ai/AiProvider.php`, `AiResult.php`, `AiAttachment.php`, `AnthropicProvider.php`, `GeminiProvider.php`, `OpenAiProvider.php` — `extract()`; SumoPod mewarisinya dari OpenAI
+  - `app/Services/Ai/AiAttachmentReader.php`, `app/Services/Ai/AiProposalService.php` — membaca lampiran, memutuskan usulan
+  - `app/Services/Ai/Proposals/` — bentuk usulan per jenis; baru ada `restock`
+  - `app/Models/AiConversation.php`, `AiMessage.php`, `AiMessageAttachment.php`, `AiProposal.php` beserta factory-nya
+  - `app/Services/StockService.php` — `restock()` mengembalikan `StockMovement` yang ditulisnya
+  - `tests/Feature/Ai/AiProposalTest.php`, `tests/Feature/Ai/AiProviderExtractTest.php`
+- **Catatan Migrasi:** `php artisan migrate` — empat tabel baru, tidak ada tabel lama yang diubah.
+
+---
+
+### [ADDITION] Performa per Aturan Diskon, dan Kolom Harga Normal serta Potongan di Excel (BL-116 Butir 3)
+- **Tanggal:** 2026-12-24
+- **Fase Terkait:** Di Luar Fase — menutup `[BL-116]`
+- **Dampak:** Rekap harian dan bulanan, unduhan CSV dan Excel, satu kolom baru di `transaction_items`, tiga penulis baris penjualan (kasir, sinkron offline, edit transaksi).
+- **Breaking Change:** Tidak. Kolom barunya nullable dan tidak ada angka lama yang bergeser. **Migrasinya wajib jalan bersama kodenya:** penjualan berpotongan menulis kolom itu.
+- **Deskripsi:** Kartu Potongan Harga kini menjawab "diskon mana yang banyak dipakai": per diskon tampil statusnya, jumlah baris penjualan, qty, potongan, dan yang tertagih, urut potongan terbesar. Tabel yang sama ada di CSV (blok `PERFORMA DISKON`) dan di Excel (lembar `Performa Diskon`). Lembar `Produk Terlaris` mendapat kolom Harga Normal dan Potongan, dengan syarat yang sama dengan CSV-nya: hanya untuk bulan yang punya potongan.
+- **Dua keputusan yang dibiarkan terbuka di backlog, dan jawabannya:**
+  1. **Aturan yang sudah dihapus** tampil satu baris per alasan dan barang, namanya dari `discount_reason` yang beku di baris penjualannya, berstatus "Sudah dihapus".
+  2. **Harga khusus dari pemilik** tampil sebagai satu kelompok, bukan satu baris per alasan: alasannya teks bebas dan nyaris tidak pernah sama dua kali.
+- **Kenapa perlu kolom `discount_source`:** backlognya mengandaikan kedua kelompok itu bisa dibedakan dari kolom yang ada. Ternyata tidak. Begitu aturannya dihapus, `discount_rule_id` jadi NULL, dan barisnya berbentuk sama persis dengan harga khusus di atas batas untung: tanpa aturan, beralasan, tanpa penyetuju. Karena itu asalnya dibekukan saat penjualan terjadi (`rule` atau `owner_price`).
+- **Baris lama tidak ditebak.** Migrasi hanya mengisi yang terbukti dari kolomnya sendiri: yang masih menunjuk aturan, dan yang membawa penyetuju di bawah batas untung. Sisanya, bersama potongan offline tanpa aturan yang cocok, tampil sebagai "Asal potongan tidak tercatat".
+- **Yang dijamin:** jumlah potongan seluruh kelompok selalu sama dengan "Total dipotong" di kartu yang sama.
+- **Yang perlu diketahui pembacanya:** nama dan status aturan adalah keadaannya HARI INI, juga saat membuka bulan lampau. Barangnya diambil dari yang benar-benar terjual, karena aturan bisa disunting ke barang lain.
+- **Yang tidak dikerjakan:** potongan paket (`[BL-116]` butir 4) tetap milik `[BL-103]`, yang kini mencatat tempatnya di laporan ini.
+- **File Terdampak:**
+  - `app/Services/Reports/DiscountPerformance.php` — baru, pengelompokan menurut asal potongan
+  - `app/Http/Controllers/Owner/ReportController.php` — `by_source` di `discountSummary()`, blok CSV
+  - `app/Services/Reports/MonthlyReportWorkbook.php` — lembar `Performa Diskon`, kolom `Produk Terlaris`
+  - `app/Services/TransactionService.php`, `app/Services/TransactionEditService.php` — menulis dan mempertahankan `discount_source`
+  - `app/Models/TransactionItem.php`, `app/Models/DiscountRule.php` — konstanta asal, `statusOn()`
+  - `database/migrations/2026_12_24_184908_add_discount_source_to_transaction_items_table.php`, `database/migrations/2026_12_24_184912_backfill_discount_source_on_transaction_items.php`
+  - `resources/js/Components/DiscountSummaryCard.vue`
+  - `tests/Feature/DynamicDiscountTest.php`, `tests/Feature/Owner/ReportTest.php`, `tests/Feature/Owner/MonthlyReportExcelTest.php`
+
+### [HOTFIX] Saran Jual Self-Order Berhenti Beranak-Pinak — API Menerima Jawaban Pelanggan atas Saran Sebelumnya (BL-114)
+
+- **Tanggal:** 2026-12-24
+- **Tipe:** HOTFIX
+- **Area:** Self-Order / Upsell
+- **Fase Terkait:** Di Luar Fase — menutup `[BL-114]`
+- **Breaking Change:** Tidak. `accepted` dan `rejected` opsional; klien yang tidak mengirimnya mendapat perilaku lama, **termasuk cacatnya**. Klien self-order yang ada harus mulai mengirim keduanya supaya perbaikan ini terasa.
+- **Deskripsi:** `POST /api/v1/upsell/suggestions` kini menerima saran yang sudah diterima dan ditolak pelanggan, lalu memakai aturan yang sama dengan `useUpsell.js`:
+  - Pemicu hanya varian pilihan pelanggan, ditambah varian asal naik ukuran.
+  - Jatah = `max_per_transaction` − diterima − ditolak, dan saran yang sudah dijawab tidak ditawarkan ulang.
+  - Penerimaan yang barangnya sudah tidak ada di keranjang diabaikan dan jatahnya kembali, seperti `isApplied` di kasir.
+- **Keputusan yang perlu diingat:** usulan awal meminta klien mengirim **jumlah** tawaran yang sudah dijawab. Diganti menjadi daftar `rejected`, karena dengan jumlah saja server tidak tahu saran mana yang ditolak dan akan menawarkannya lagi.
+- **Batas yang tersisa:** request tidak memuat modifier. Add-on yang diterima lalu dicopot pelanggan tetap memakan jatah selama barisnya ada, kecuali klien membuangnya dari `accepted`.
+- **Penjaga:** `UpsellChainLimitTest` menjalankan setiap skenario di composable kasir dan di server, lalu menuntut hasil yang sama di tiap langkah.
+- **File Terdampak:**
+  - `app/Http/Controllers/Api/V1/ApiUpsellController.php` — validasi dan normalisasi `accepted`/`rejected`
+  - `app/Services/Upsell/UpsellIndexBuilder.php` — `forCart()`, `pickForCart()`, `rankForCart()`; pratinjau owner memanggil tanpa argumen baru dan tidak berubah
+  - `resources/docs/developer/self-order.md` — endpoint ini sebelumnya belum terdokumentasi sama sekali
+  - `tests/Feature/Upsell/UpsellChainLimitTest.php` — pembanding server dan empat test baru
+
+### [HOTFIX] Satu Varian Berhenti Terbaca Dua Baris oleh AI, dan Edit Transaksi Berhenti Mengganti Nama Barang di Struk (BL-117)
+
+- **Tanggal:** 2026-12-24
+- **Tipe:** HOTFIX
+- **Area:** AI / Kasir
+- **Fase Terkait:** Di Luar Fase — menutup `[BL-117]`
+- **Breaking Change:** Tidak. Bentuk payload AI, MCP, dan link data tetap; tidak ada migrasi dan tidak ada data yang diubah.
+- **Deskripsi:** Kasir menyimpan `transaction_items.variant_name` sebagai "Croissant - Plain", sedangkan edit transaksi menulisnya ulang sebagai "Plain". Dua akibatnya diperbaiki:
+  - **Laba per produk dan produk terlaris untuk AI** mengelompokkan per nama itu, jadi satu varian terpecah jadi dua baris. Keduanya kini mengelompokkan per id varian dengan nama dari katalog, seperti tabel Produk Terlaris owner. Baris lama ikut menyatu.
+  - **Edit transaksi** membuat struk, papan dapur, dan riwayat kehilangan nama produknya. Nama yang sudah tercetak kini dipertahankan, dan barang yang ditambahkan lewat edit memakai "Produk - Varian".
+- **Keputusan yang perlu diingat:** `variant_name` adalah **teks struk**, bukan kunci pengelompokan. Usulan awal entrinya, menulis `$variant->name` dari server, ditolak: kolom itu ditampilkan apa adanya di struk dan papan dapur, dan dokumentasi API mobile menjanjikannya bebas diisi klien.
+- **Yang TIDAK ikut berubah:** transaksi yang sudah terlanjur diedit tetap bernama pendek di struknya. Laporan membacanya dengan benar.
+- **File Terdampak:**
+  - `app/Services/ProfitService.php`, `app/Services/AiContextService.php` — pengelompokan
+  - `app/Services/TransactionEditService.php` — nama yang dipertahankan
+  - `tests/Feature/ProfitServiceTest.php`, `tests/Feature/AiContextServiceTest.php`, `tests/Feature/TransactionEditTest.php` — empat test baru
+
+### [HOTFIX] Seeder Demo Menulis Subtotal Penjualannya — Toko Demo yang Sehat Berhenti Terbaca Rugi (BL-113)
+
+- **Tanggal:** 2026-12-24
+- **Tipe:** HOTFIX
+- **Area:** Data Demo
+- **Fase Terkait:** Di Luar Fase — menutup `[BL-113]`
+- **Breaking Change:** Tidak. Hanya seeder demo; transaksi kasir tidak tersentuh.
+- **Deskripsi:** `DemoTransactionSeeder` dan `CafeStudyCaseSeeder` menulis transaksi tanpa `subtotal_amount`, sehingga kolomnya jatuh ke bawaan 0. `ProfitService` membaca kolom itu sebagai omzet bersih, jadi laba Kopi Nusantara dan Kopi Story terbaca minus di AI Analysis, MCP, dan link data. Keduanya kini menulis `subtotal_amount`, `tax_amount`, dan `service_charge_amount` seperti `SquidCoffeeSeeder`.
+- **Penjaga:** dua test menuntut tiap penjualan selesai hasil seeder memenuhi `subtotal + pajak + biaya layanan = total`, dan subtotalnya sama dengan jumlah barisnya. Syarat kedua ada karena ringkasan laba dan laba per produk membaca dua tabel berbeda.
+- **Data yang sudah terlanjur:** seeder melewati hari yang sudah terisi, jadi menjalankannya ulang tidak memperbaiki baris lama. Di basis data lokal 1.019 baris (Kopi Nusantara 309, Kopi Story 710) disamakan sekali jalan, `subtotal_amount = total_amount`, tanpa migrasi. Margin kedua tenant kini terbaca sekitar 67%. Basis data demo lain yang disemai sesudah 2026-08-28 perlu perlakuan yang sama.
+- **File Terdampak:**
+  - `database/seeders/DemoTransactionSeeder.php`
+  - `database/seeders/CafeStudyCaseSeeder.php`
+  - `tests/Feature/DemoSeederTest.php`
 
 ### [HOTFIX] Tutup Kas Mobile Memakai Rekonsiliasi yang Sama dengan Web — Tidak Lagi Menghitung Uang Kasir Lain dan Penjualan Offline Kemarin (BL-028)
 

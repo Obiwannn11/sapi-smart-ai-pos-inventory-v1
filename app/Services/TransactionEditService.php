@@ -7,7 +7,9 @@ use App\Models\Modifier;
 use App\Models\ProductVariant;
 use App\Models\StockMovement;
 use App\Models\Transaction;
+use App\Models\TransactionItem;
 use App\Models\User;
+use App\Services\Bundle\BundleAllocator;
 use Illuminate\Support\Facades\DB;
 
 class TransactionEditService
@@ -16,6 +18,7 @@ class TransactionEditService
         private StockService $stockService,
         private PaymentProofService $paymentProofs,
         private TaxCalculator $tax,
+        private BundleAllocator $bundleAllocator,
     ) {}
 
     /**
@@ -91,8 +94,14 @@ class TransactionEditService
             // berdiskon lalu diedit karena alasan lain akan DIAM-DIAM NAIK
             // KEMBALI ke harga katalog. Riwayat berubah sendiri, tanpa galat,
             // tanpa jejak: persis jenis kesalahan yang paling sulit disadari.
+            //
+            // Baris paket TIDAK ikut diingat per varian ([BL-103]): potongannya
+            // milik pasangannya, bukan milik barangnya. Mengingatnya di sini
+            // akan membuat Teh tetap berpotongan sesudah Nasi Gorengnya dihapus.
+            $bundleMemory = $this->bundleMemory($transaction);
+
             $priceMemory = $transaction->items
-                ->filter(fn ($item) => (float) $item->discount_amount > 0)
+                ->filter(fn ($item) => (float) $item->discount_amount > 0 && ! $this->isPairedBundleLine($item))
                 ->keyBy('product_variant_id');
 
             // Jejak barang basi diselamatkan dengan alasan yang sama ([BL-108]):
@@ -101,9 +110,16 @@ class TransactionEditService
             // keadaan basi.
             $expiredMemory = $this->expiredMemory($transaction, $oldQty, $newQty);
 
+            // Nama barang ikut diselamatkan: ia teks yang tercetak di struk dan
+            // tampil di papan dapur, jadi mengoreksi qty tidak boleh mengubah
+            // "Croissant - Plain" menjadi "Plain" ([BL-117]).
+            $nameMemory = $transaction->items
+                ->pluck('variant_name', 'product_variant_id')
+                ->all();
+
             $transaction->items()->each(fn ($i) => $i->modifiers()->delete());
             $transaction->items()->delete();
-            $baseAmount = $this->rebuildItems($transaction, $data['items'], $priceMemory, $expiredMemory);
+            $baseAmount = $this->rebuildItems($transaction, $data['items'], $priceMemory, $expiredMemory, $nameMemory, $bundleMemory);
 
             // Pajak dihitung ulang dari konteks yang DIBEKUKAN pada transaksi
             // ini, bukan dari setelan tenant hari ini ([BL-065]). Mengoreksi
@@ -240,16 +256,21 @@ class TransactionEditService
      *                                                                                         Baris berdiskon SEBELUM edit, dipetakan per varian. Lihat alasannya di
      *                                                                                         pemanggilnya.
      * @param  array<int, array{qty: int, expiry_date_at_sale: string|null, confirmed_by: int|null, reason: string|null}>  $expiredMemory
+     * @param  array<int, string>  $nameMemory  Nama tercetak sebelum edit, dipetakan per varian.
+     * @param  list<array<string, mixed>>  $bundleMemory  Paket yang dipakai penjualan ini, lihat `bundleMemory()`.
      */
-    private function rebuildItems(Transaction $transaction, array $items, $priceMemory = null, array $expiredMemory = []): float
+    private function rebuildItems(Transaction $transaction, array $items, $priceMemory = null, array $expiredMemory = [], array $nameMemory = [], array $bundleMemory = []): float
     {
         $total = 0;
         $priceMemory ??= collect();
+        $catalogMemory = array_column($bundleMemory, 'catalog_price', 'partner_variant_id');
+        $firstItemOfLine = [];
+        $bundleLinks = [];
 
-        foreach ($items as $line) {
+        foreach ($this->splitByBundle($items, $bundleMemory, $catalogMemory) as $line) {
             $variant = ProductVariant::withTrashed()->findOrFail($line['variant_id']);
 
-            $remembered = $priceMemory->get($variant->id);
+            $remembered = $line['bundle']['item'] ?? $priceMemory->get($variant->id);
 
             // Jatah unit basi varian ini dibagikan ke baris-barisnya berurutan.
             $expired = $expiredMemory[$variant->id] ?? null;
@@ -261,7 +282,7 @@ class TransactionEditService
 
             // Harga yang diingat menang atas harga katalog. Yang TIDAK ikut
             // diingat: qty dan subtotal — keduanya memang sedang diedit.
-            $unitPrice = $remembered?->unit_price ?? $variant->price;
+            $unitPrice = $remembered?->unit_price ?? $catalogMemory[$variant->id] ?? $variant->price;
             $subtotal = $unitPrice * $line['qty'];
 
             $resolved = [];
@@ -275,7 +296,7 @@ class TransactionEditService
 
             $txItem = $transaction->items()->create([
                 'product_variant_id' => $variant->id,
-                'variant_name' => $variant->name,
+                'variant_name' => $nameMemory[$variant->id] ?? $this->printedName($variant),
                 'qty' => $line['qty'],
                 'unit_price' => $unitPrice,
                 'subtotal' => $subtotal,
@@ -287,7 +308,10 @@ class TransactionEditService
                 'original_unit_price' => $remembered?->original_unit_price,
                 'discount_amount' => $remembered?->discount_amount ?? 0,
                 'discount_rule_id' => $remembered?->discount_rule_id,
+                'discount_source' => $remembered?->discount_source,
                 'discount_reason' => $remembered?->discount_reason,
+                'bundle_rule_id' => $remembered?->bundle_rule_id,
+                'bundle_label' => $remembered?->bundle_label,
                 'cost_price_at_sale' => $remembered?->cost_price_at_sale,
                 'margin_floor_at_sale' => $remembered?->margin_floor_at_sale,
                 'below_floor_approved_by' => $remembered?->below_floor_approved_by,
@@ -296,6 +320,13 @@ class TransactionEditService
                 'expired_sale_confirmed_by' => $expiredQty > 0 ? $expired['confirmed_by'] : null,
                 'expired_sale_reason' => $expiredQty > 0 ? $expired['reason'] : null,
             ]);
+
+            $firstItemOfLine[$line['source']] ??= $txItem->id;
+
+            if ($line['trigger'] !== null) {
+                $bundleLinks[] = [$txItem, $line['trigger']];
+            }
+
             foreach ($resolved as $m) {
                 $txItem->modifiers()->create([
                     'modifier_id' => $m['id'],
@@ -306,7 +337,88 @@ class TransactionEditService
             $total += $subtotal;
         }
 
+        foreach ($bundleLinks as [$txItem, $triggerLine]) {
+            $txItem->update(['bundle_trigger_item_id' => $firstItemOfLine[$triggerLine]]);
+        }
+
         return $total;
+    }
+
+    /** Baris paket yang pemicunya diketahui, jadi pasangannya bisa dihitung ulang. */
+    private function isPairedBundleLine(TransactionItem $item): bool
+    {
+        return $item->discount_source === TransactionItem::DISCOUNT_SOURCE_BUNDLE
+            && $item->bundle_trigger_item_id !== null;
+    }
+
+    /**
+     * Paket yang dipakai penjualan ini, DIBEKUKAN dari baris-barisnya ([BL-103]).
+     *
+     * Bukan dibaca dari aturannya: mengoreksi qty penjualan bulan lalu tidak
+     * boleh memakai harga paket hari ini, dan paket yang sudah dihentikan tetap
+     * sah untuk penjualan yang memakainya. Karena itu pula edit tidak pernah
+     * menambahkan paket yang belum ada di penjualannya.
+     *
+     * @return list<array<string, mixed>> bentuk yang diterima BundleAllocator
+     */
+    private function bundleMemory(Transaction $transaction): array
+    {
+        $byId = $transaction->items->keyBy('id');
+
+        return $transaction->items
+            ->filter(fn ($item) => $this->isPairedBundleLine($item) && $byId->has($item->bundle_trigger_item_id))
+            ->map(fn ($item) => [
+                'rule_id' => $item->id,
+                'trigger_variant_id' => $byId->get($item->bundle_trigger_item_id)->product_variant_id,
+                'partner_variant_id' => $item->product_variant_id,
+                'price' => (float) $item->unit_price,
+                'catalog_price' => (float) $item->original_unit_price,
+                'item' => $item,
+            ])
+            ->unique(fn (array $offer) => implode(':', [
+                $offer['trigger_variant_id'], $offer['partner_variant_id'], $offer['price'],
+            ]))
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Pasangkan ulang isi barunya dengan paket yang dibekukan. Pemicunya hilang
+     * berarti tidak ada pasangan, dan harganya kembali normal.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     * @param  list<array<string, mixed>>  $offers
+     * @param  array<int, float>  $catalogMemory  harga normal saat penjualan, per varian pasangan
+     * @return list<array<string, mixed>>
+     */
+    private function splitByBundle(array $items, array $offers, array $catalogMemory): array
+    {
+        $items = array_values($items);
+
+        $pieces = $this->bundleAllocator->allocate(
+            array_map(fn (array $line) => [
+                'variant_id' => (int) $line['variant_id'],
+                'qty' => (int) $line['qty'],
+                'own_price' => $catalogMemory[$line['variant_id']] ?? null,
+            ], $items),
+            $offers,
+        );
+
+        $split = [];
+
+        foreach ($items as $index => $line) {
+            foreach ($pieces[$index] as $piece) {
+                $split[] = [
+                    ...$line,
+                    'qty' => $piece['qty'],
+                    'source' => $index,
+                    'trigger' => $piece['trigger_line'],
+                    'bundle' => $piece['offer'],
+                ];
+            }
+        }
+
+        return $split;
     }
 
     /**
@@ -346,6 +458,17 @@ class TransactionEditService
         }
 
         return $memory;
+    }
+
+    /**
+     * Nama untuk barang yang baru ditambahkan lewat edit, sebentuk dengan yang
+     * dikirim kasir (`POS.vue`): "Produk - Varian".
+     */
+    private function printedName(ProductVariant $variant): string
+    {
+        $productName = $variant->product()->withTrashed()->value('name');
+
+        return $productName === null ? $variant->name : $productName.' - '.$variant->name;
     }
 
     /**

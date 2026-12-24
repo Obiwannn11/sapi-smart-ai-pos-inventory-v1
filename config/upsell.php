@@ -54,6 +54,12 @@ return [
          * Aturan Saran Jual, per baris.
          */
         'manual' => true,
+
+        /**
+         * Paket bundling berdiskon ([BL-103]). Yang mati hanya kartunya di strip
+         * kasir; harga paket berlaku karena isi keranjang dan tidak lewat sini.
+         */
+        'bundle' => true,
     ],
 
     /*
