@@ -295,6 +295,7 @@ class TransactionEditService
                 'original_unit_price' => $remembered?->original_unit_price,
                 'discount_amount' => $remembered?->discount_amount ?? 0,
                 'discount_rule_id' => $remembered?->discount_rule_id,
+                'discount_source' => $remembered?->discount_source,
                 'discount_reason' => $remembered?->discount_reason,
                 'cost_price_at_sale' => $remembered?->cost_price_at_sale,
                 'margin_floor_at_sale' => $remembered?->margin_floor_at_sale,

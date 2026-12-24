@@ -8,6 +8,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class TransactionItem extends Model
 {
+    /** Potongan dari aturan diskon — tetap begitu sesudah aturannya dihapus. */
+    public const DISCOUNT_SOURCE_RULE = 'rule';
+
+    /** Harga khusus yang diketik owner, di atas maupun di bawah batas untung. */
+    public const DISCOUNT_SOURCE_OWNER_PRICE = 'owner_price';
+
     public $timestamps = false;
 
     protected $fillable = [
@@ -16,7 +22,7 @@ class TransactionItem extends Model
         // Jejak potongan ([BL-018]). `unit_price` tetap berarti "yang
         // benar-benar dibayar"; yang di bawah ini konteks yang membuatnya bisa
         // dipertanggungjawabkan berbulan-bulan kemudian.
-        'original_unit_price', 'discount_amount', 'discount_rule_id', 'discount_reason',
+        'original_unit_price', 'discount_amount', 'discount_rule_id', 'discount_source', 'discount_reason',
         'cost_price_at_sale', 'margin_floor_at_sale', 'below_floor_approved_by',
         // Jejak penjualan barang yang sudah kedaluwarsa ([BL-108]).
         'expired_qty', 'expiry_date_at_sale', 'expired_sale_confirmed_by', 'expired_sale_reason',

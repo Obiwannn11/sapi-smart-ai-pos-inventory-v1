@@ -4,6 +4,7 @@ namespace App\Services\Reports;
 
 use Illuminate\Support\Carbon;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
@@ -93,6 +94,7 @@ class MonthlyReportWorkbook
         // mayoritas yang tidak pernah mendiskon.
         if (($report['discount_summary']['items_discounted'] ?? 0) > 0) {
             $this->buildDiscountSheet($book->createSheet(), $report);
+            $this->buildDiscountPerformanceSheet($book->createSheet(), $report);
         }
 
         $this->buildProductSheet($book->createSheet(), $report);
@@ -502,6 +504,73 @@ class MonthlyReportWorkbook
     }
 
     /**
+     * Lembar 5 — diskon mana yang banyak dipakai, dan berapa harganya.
+     *
+     * Lembar sendiri, bukan tabel ketiga di lembar Potongan Harga: ini tabel
+     * yang ingin diurutkan dan di-filter, dan satu lembar hanya bisa punya satu
+     * filter.
+     *
+     * @param  array<string, mixed>  $report
+     */
+    private function buildDiscountPerformanceSheet(Worksheet $sheet, array $report): void
+    {
+        $sheet->setTitle('Performa Diskon');
+        $this->prepare($sheet, [
+            'A' => 34, 'B' => 36, 'C' => 16, 'D' => 17, 'E' => 14, 'F' => 18, 'G' => 18, 'H' => 18,
+        ]);
+
+        $this->title($sheet, 'A1:H1', 'PERFORMA DISKON');
+        $this->subtitle($sheet, 'A2:H2', $report['label'].' • status aturan per tanggal unduhan');
+
+        $head = 4;
+        $this->tableHeader($sheet, "A{$head}:H{$head}", [
+            'Diskon', 'Barang', 'Status', 'Baris Penjualan', 'Qty Terjual', 'Harga Normal', 'Potongan', 'Tertagih',
+        ]);
+
+        $sources = $report['discount_summary']['by_source'];
+
+        $row = $head + 1;
+        foreach ($sources as $source) {
+            // Alasan aturan adalah teks bebas. Ditulis eksplisit sebagai
+            // string supaya yang berawalan "=" tidak dibaca sebagai rumus.
+            $sheet->setCellValueExplicit("A{$row}", $source['label'], DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit("B{$row}", implode(', ', $source['variants']), DataType::TYPE_STRING);
+            $sheet->setCellValue("C{$row}", $source['status']);
+            $sheet->setCellValue("D{$row}", $source['items']);
+            $sheet->setCellValue("E{$row}", $source['qty']);
+            $sheet->setCellValue("F{$row}", $source['gross_sales']);
+            $sheet->setCellValue("G{$row}", $source['total_given']);
+            $sheet->setCellValue("H{$row}", $source['net_sales']);
+            $row++;
+        }
+
+        $total = $row;
+        $sheet->setCellValue("A{$total}", 'TOTAL');
+        $sheet->mergeCells("A{$total}:C{$total}");
+        foreach (['D' => 'items', 'E' => 'qty', 'F' => 'gross_sales', 'G' => 'total_given', 'H' => 'net_sales'] as $column => $key) {
+            $sheet->setCellValue("{$column}{$total}", array_sum(array_column($sources, $key)));
+        }
+        $sheet->getStyle("A{$total}:H{$total}")->applyFromArray([
+            'font' => ['bold' => true],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => self::SECTION_FILL]],
+            'borders' => ['top' => ['borderStyle' => Border::BORDER_DOUBLE, 'color' => ['rgb' => self::BRAND]]],
+        ]);
+
+        $this->grid($sheet, "A{$head}:H{$total}");
+        $sheet->getStyle('A'.($head + 1).":B{$total}")->getAlignment()->setWrapText(true);
+        $sheet->getStyle('D'.($head + 1).":E{$total}")->getNumberFormat()->setFormatCode(self::FORMAT_INTEGER);
+        $sheet->getStyle('F'.($head + 1).":H{$total}")->getNumberFormat()->setFormatCode(self::FORMAT_CURRENCY);
+
+        $sheet->freezePane('A'.($head + 1));
+        $sheet->setAutoFilter("A{$head}:H".($total - 1));
+        $sheet->getPageSetup()
+            ->setOrientation(PageSetup::ORIENTATION_LANDSCAPE)
+            ->setFitToWidth(1)
+            ->setFitToHeight(0)
+            ->setRowsToRepeatAtTopByStartAndEnd($head, $head);
+    }
+
+    /**
      * Lembar terakhir — sepuluh produk terlaris, dipecah per varian.
      *
      * Satu baris per VARIAN, dengan peringkat dan nama produk diulang di tiap
@@ -510,27 +579,49 @@ class MonthlyReportWorkbook
      * kali begitu seseorang menyeret SUM() ke bawahnya. Yang memisahkan satu
      * produk dari produk berikutnya adalah garis, bukan baris.
      *
+     * Harga Normal dan Potongan hanya lahir untuk bulan yang punya potongan,
+     * dengan syarat yang sama persis dengan CSV-nya ([BL-116]).
+     *
      * @param  array<string, mixed>  $report
      */
     private function buildProductSheet(Worksheet $sheet, array $report): void
     {
         $sheet->setTitle('Produk Terlaris');
-        $this->prepare($sheet, ['A' => 11, 'B' => 34, 'C' => 24, 'D' => 14, 'E' => 18]);
 
-        $this->title($sheet, 'A1:E1', 'PRODUK TERLARIS');
-        $this->subtitle($sheet, 'A2:E2', $report['label'].' • 10 produk dengan qty terjual tertinggi');
+        // Kolom uang dirakit sebagai daftar supaya kepala, baris data, dan
+        // baris totalnya tidak bisa berselisih. Urutannya mengikuti aliran
+        // uang: harga normal -> potongan -> yang tertagih.
+        $money = [];
+        if (($report['discount_summary']['items_discounted'] ?? 0) > 0) {
+            $money[] = ['label' => 'Harga Normal', 'key' => 'total_gross'];
+            $money[] = ['label' => 'Potongan', 'key' => 'total_discount'];
+        }
+        $money[] = ['label' => 'Omzet', 'key' => 'total_revenue'];
+
+        $widths = ['A' => 11, 'B' => 34, 'C' => 24, 'D' => 14];
+        foreach ($money as $index => $column) {
+            $money[$index]['column'] = $lastColumn = Coordinate::stringFromColumnIndex(5 + $index);
+            $widths[$lastColumn] = 18;
+        }
+        $this->prepare($sheet, $widths);
+
+        $this->title($sheet, "A1:{$lastColumn}1", 'PRODUK TERLARIS');
+        $this->subtitle($sheet, "A2:{$lastColumn}2", $report['label'].' • 10 produk dengan qty terjual tertinggi');
 
         $head = 4;
-        $this->tableHeader($sheet, "A{$head}:E{$head}", ['Peringkat', 'Produk', 'Varian', 'Qty Terjual', 'Omzet']);
+        $this->tableHeader($sheet, "A{$head}:{$lastColumn}{$head}", array_merge(
+            ['Peringkat', 'Produk', 'Varian', 'Qty Terjual'],
+            array_column($money, 'label'),
+        ));
 
         $row = $head + 1;
         $totalQty = 0;
-        $totalRevenue = 0.0;
+        $totals = array_fill_keys(array_column($money, 'key'), 0.0);
         $products = collect($report['top_products']);
 
         if ($products->isEmpty()) {
-            $this->emptyRow($sheet, "A{$row}:E{$row}", 'Tidak ada penjualan pada periode ini.');
-            $this->grid($sheet, "A{$head}:E{$row}");
+            $this->emptyRow($sheet, "A{$row}:{$lastColumn}{$row}", 'Tidak ada penjualan pada periode ini.');
+            $this->grid($sheet, "A{$head}:{$lastColumn}{$row}");
             $sheet->freezePane('A'.($head + 1));
 
             return;
@@ -544,17 +635,20 @@ class MonthlyReportWorkbook
                 $sheet->setCellValue("B{$row}", $product['product_name']);
                 $sheet->setCellValue("C{$row}", $variant['variant_name']);
                 $sheet->setCellValue("D{$row}", $variant['total_qty']);
-                $sheet->setCellValue("E{$row}", $variant['total_revenue']);
+
+                foreach ($money as $column) {
+                    $sheet->setCellValue($column['column'].$row, $variant[$column['key']]);
+                    $totals[$column['key']] += (float) $variant[$column['key']];
+                }
 
                 $totalQty += (int) $variant['total_qty'];
-                $totalRevenue += (float) $variant['total_revenue'];
                 $row++;
             }
 
             // Pemisah antar produk. Produk pertama tidak perlu: kepala tabel
             // sudah jadi garisnya.
             if ($rank > 0) {
-                $sheet->getStyle("A{$firstOfProduct}:E{$firstOfProduct}")
+                $sheet->getStyle("A{$firstOfProduct}:{$lastColumn}{$firstOfProduct}")
                     ->getBorders()->getTop()
                     ->setBorderStyle(Border::BORDER_MEDIUM)
                     ->getColor()->setRGB(self::GRID);
@@ -565,18 +659,20 @@ class MonthlyReportWorkbook
         $sheet->setCellValue("A{$total}", 'TOTAL 10 PRODUK TERATAS');
         $sheet->mergeCells("A{$total}:C{$total}");
         $sheet->setCellValue("D{$total}", $totalQty);
-        $sheet->setCellValue("E{$total}", $totalRevenue);
-        $sheet->getStyle("A{$total}:E{$total}")->applyFromArray([
+        foreach ($money as $column) {
+            $sheet->setCellValue($column['column'].$total, $totals[$column['key']]);
+        }
+        $sheet->getStyle("A{$total}:{$lastColumn}{$total}")->applyFromArray([
             'font' => ['bold' => true],
             'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => self::SECTION_FILL]],
             'borders' => ['top' => ['borderStyle' => Border::BORDER_DOUBLE, 'color' => ['rgb' => self::BRAND]]],
         ]);
 
-        $this->grid($sheet, "A{$head}:E{$total}");
+        $this->grid($sheet, "A{$head}:{$lastColumn}{$total}");
         $sheet->getStyle('A'.($head + 1).":A{$total}")
             ->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
         $sheet->getStyle('D'.($head + 1).":D{$total}")->getNumberFormat()->setFormatCode(self::FORMAT_INTEGER);
-        $sheet->getStyle('E'.($head + 1).":E{$total}")->getNumberFormat()->setFormatCode(self::FORMAT_CURRENCY);
+        $sheet->getStyle('E'.($head + 1).":{$lastColumn}{$total}")->getNumberFormat()->setFormatCode(self::FORMAT_CURRENCY);
 
         $sheet->freezePane('A'.($head + 1));
         $sheet->getPageSetup()

@@ -13,6 +13,7 @@ use App\Models\TransactionItem;
 use App\Models\UpsellEvent;
 use App\Services\BusinessClock;
 use App\Services\PaymentMethodRecap;
+use App\Services\Reports\DiscountPerformance;
 use App\Services\Reports\MonthlyReportWorkbook;
 use App\Services\StockRescueService;
 use Illuminate\Database\Eloquent\Builder;
@@ -28,6 +29,7 @@ class ReportController extends Controller
     public function __construct(
         private StockRescueService $stockRescue,
         private PaymentMethodRecap $paymentRecap,
+        private DiscountPerformance $discountPerformance,
     ) {}
 
     /**
@@ -197,6 +199,9 @@ class ReportController extends Controller
             'net_sales' => $netSales,
             'total_given' => $totalGiven,
             'items_discounted' => (int) $totals->items_discounted,
+            // Aturan mana yang banyak dipakai ([BL-116] butir 3). Jumlah
+            // `total_given`-nya selalu sama dengan angka di atas.
+            'by_source' => $this->discountPerformance->for($items()),
             'below_floor_total' => (float) $floor->total,
             'below_floor_items' => (int) $floor->items,
             // Barisnya sendiri, supaya owner bisa melihat APA yang dijual rugi
@@ -503,6 +508,22 @@ class ReportController extends Controller
                 // persis seperti diskon sehat sampai dipisahkan.
                 fputcsv($out, ['Di bawah batas untung', $discountSummary['below_floor_total']]);
                 fputcsv($out, ['Baris di bawah batas untung', $discountSummary['below_floor_items']]);
+                fputcsv($out, []);
+
+                fputcsv($out, ['PERFORMA DISKON']);
+                fputcsv($out, ['Diskon', 'Barang', 'Status', 'Baris Penjualan', 'Qty Terjual', 'Harga Normal', 'Potongan', 'Tertagih']);
+                foreach ($discountSummary['by_source'] as $source) {
+                    fputcsv($out, [
+                        $source['label'],
+                        implode(', ', $source['variants']),
+                        $source['status'],
+                        $source['items'],
+                        $source['qty'],
+                        $source['gross_sales'],
+                        $source['total_given'],
+                        $source['net_sales'],
+                    ]);
+                }
                 fputcsv($out, []);
 
                 if ($discountSummary['below_floor_lines'] !== []) {

@@ -103,6 +103,25 @@ class DiscountRule extends Model
             ->where(fn (Builder $q) => $q->whereNull('ends_on')->orWhere('ends_on', '>=', $date->toDateString()));
     }
 
+    /**
+     * Keadaan jadwal aturan ini pada tanggal tersebut, dalam kata yang sama
+     * dengan halaman Aturan Diskon.
+     *
+     * Hanya sakelar dan jendela tanggalnya. Sebab lain yang membuat aturan
+     * tidak memotong (stok, batas untung) milik DiscountService.
+     */
+    public function statusOn(Carbon $date): string
+    {
+        $day = $date->toDateString();
+
+        return match (true) {
+            ! $this->is_active => 'Dihentikan',
+            $this->starts_on !== null && $this->starts_on->toDateString() > $day => 'Belum mulai',
+            $this->ends_on !== null && $this->ends_on->toDateString() < $day => 'Sudah berakhir',
+            default => 'Masih berlaku',
+        };
+    }
+
     // --- Relationships ---
     public function tenant(): BelongsTo
     {

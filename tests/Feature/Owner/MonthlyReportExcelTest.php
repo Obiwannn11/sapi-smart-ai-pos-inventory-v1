@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\DiscountRule;
 use App\Models\PaymentMethod;
 use App\Models\Product;
 use App\Models\ProductVariant;
@@ -310,4 +311,74 @@ test('bulan tanpa penjualan tetap menghasilkan buku kerja yang utuh', function (
     // yang menggantung di atas ruang putih.
     expect((string) $book->getSheetByName('Produk Terlaris')->getCell('A5')->getValue())
         ->toBe('Tidak ada penjualan pada periode ini.');
+});
+
+test('produk terlaris membawa harga normal dan potongan hanya untuk bulan yang punya potongan', function () {
+    $product = Product::factory()->create(['tenant_id' => $this->tenant->id, 'name' => 'Teh']);
+    $variant = ProductVariant::factory()->create(['product_id' => $product->id, 'name' => 'Manis']);
+
+    monthlyExcelSale(14000, '2026-05-12 10:00:00')->items()->create([
+        'product_variant_id' => $variant->id,
+        'variant_name' => 'Teh - Manis',
+        'qty' => 2,
+        'unit_price' => 7000,
+        'original_unit_price' => 10000,
+        'discount_amount' => 3000,
+        'subtotal' => 14000,
+    ]);
+    monthlyExcelSale(10000, '2026-06-12 10:00:00')->items()->create([
+        'product_variant_id' => $variant->id,
+        'variant_name' => 'Teh - Manis',
+        'qty' => 1,
+        'unit_price' => 10000,
+        'subtotal' => 10000,
+    ]);
+
+    $discounted = downloadedMonthlyWorkbook('2026-05')->getSheetByName('Produk Terlaris');
+
+    expect(excelHeadingRow($discounted, 'Peringkat'))
+        ->toBe(['Peringkat', 'Produk', 'Varian', 'Qty Terjual', 'Harga Normal', 'Potongan', 'Omzet'])
+        ->and($discounted->rangeToArray('A5:G5', formatData: false)[0])
+        ->toEqual([1, 'Teh', 'Manis', 2, 20000, 6000, 14000])
+        ->and($discounted->rangeToArray('D6:G6', formatData: false)[0])
+        ->toEqual([2, 20000, 6000, 14000])
+        ->and($discounted->getStyle('G5')->getNumberFormat()->getFormatCode())->toContain('Rp');
+
+    $quiet = downloadedMonthlyWorkbook('2026-06');
+
+    expect(excelHeadingRow($quiet->getSheetByName('Produk Terlaris'), 'Peringkat'))
+        ->toBe(['Peringkat', 'Produk', 'Varian', 'Qty Terjual', 'Omzet'])
+        ->and($quiet->getSheetNames())->not->toContain('Performa Diskon');
+});
+
+test('lembar performa diskon memuat satu baris per diskon, ditutup total', function () {
+    $product = Product::factory()->create(['tenant_id' => $this->tenant->id, 'name' => 'Teh']);
+    $variant = ProductVariant::factory()->create(['product_id' => $product->id, 'name' => 'Manis']);
+    $rule = DiscountRule::factory()->inactive()->create([
+        'tenant_id' => $this->tenant->id,
+        'product_variant_id' => $variant->id,
+        // Teks bebas yang diawali "=" tidak boleh sampai ke Excel sebagai rumus.
+        'reason' => '=1+1',
+    ]);
+
+    monthlyExcelSale(14000, '2026-05-12 10:00:00')->items()->create([
+        'product_variant_id' => $variant->id,
+        'variant_name' => 'Teh - Manis',
+        'qty' => 2,
+        'unit_price' => 7000,
+        'original_unit_price' => 10000,
+        'discount_amount' => 3000,
+        'discount_rule_id' => $rule->id,
+        'discount_source' => 'rule',
+        'discount_reason' => '=1+1',
+        'subtotal' => 14000,
+    ]);
+
+    $sheet = downloadedMonthlyWorkbook('2026-05')->getSheetByName('Performa Diskon');
+
+    expect($sheet->rangeToArray('A5:H5', calculateFormulas: false, formatData: false)[0])
+        ->toEqual(['=1+1', 'Teh - Manis', 'Dihentikan', 1, 2, 20000, 6000, 14000])
+        ->and($sheet->getCell('A5')->getDataType())->toBe('s')
+        ->and((string) $sheet->getCell('A6')->getValue())->toBe('TOTAL')
+        ->and((float) $sheet->getCell('G6')->getValue())->toBe(6000.0);
 });

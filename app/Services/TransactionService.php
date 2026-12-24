@@ -9,6 +9,7 @@ use App\Models\PaymentMethod;
 use App\Models\ProductVariant;
 use App\Models\Tenant;
 use App\Models\Transaction;
+use App\Models\TransactionItem;
 use App\Models\UpsellEvent;
 use App\Models\User;
 use App\Services\Queue\QueueNumberAllocator;
@@ -794,6 +795,7 @@ class TransactionService
                 'columns' => [
                     ...$base,
                     'discount_amount' => round($catalog - $override, 2),
+                    'discount_source' => TransactionItem::DISCOUNT_SOURCE_OWNER_PRICE,
                     'discount_reason' => $reason,
                     // Diisi HANYA saat benar-benar menembus lantai. NULL-nya
                     // inilah yang memisahkan "diskon biasa" dari "yang
@@ -817,6 +819,7 @@ class TransactionService
                 ...$base,
                 'discount_amount' => $pricing['discount'],
                 'discount_rule_id' => $pricing['rule']->id,
+                'discount_source' => TransactionItem::DISCOUNT_SOURCE_RULE,
                 // Alasan aturannya DISALIN ke barisnya, bukan cuma dirujuk:
                 // aturan bisa disunting atau dihapus, dan laporan bulan lalu
                 // harus tetap bisa menjelaskan dirinya sendiri.
@@ -1234,6 +1237,7 @@ class TransactionService
             // sedang tidak tersambung dan payload yang ia susun sendiri.
             if ($cashier->isOwner() && $reason !== '') {
                 return [$columns + [
+                    'discount_source' => TransactionItem::DISCOUNT_SOURCE_OWNER_PRICE,
                     'discount_reason' => $reason,
                     'below_floor_approved_by' => $cashier->id,
                 ], $needsReview];
@@ -1250,6 +1254,7 @@ class TransactionService
         if ($rule !== null) {
             return [$columns + [
                 'discount_rule_id' => $rule->id,
+                'discount_source' => TransactionItem::DISCOUNT_SOURCE_RULE,
                 'discount_reason' => $rule->reason,
             ], $needsReview];
         }
