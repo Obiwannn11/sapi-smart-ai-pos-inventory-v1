@@ -37,4 +37,48 @@ class AnthropicProvider implements AiProvider
             tokensUsed: ($usage['input_tokens'] ?? 0) + ($usage['output_tokens'] ?? 0),
         );
     }
+
+    public function extract(string $systemPrompt, string $userPrompt, array $attachments, array $schema): AiResult
+    {
+        $images = array_map(fn (AiAttachment $attachment) => [
+            'type' => 'image',
+            'source' => [
+                'type' => 'base64',
+                'media_type' => $attachment->mimeType,
+                'data' => $attachment->base64(),
+            ],
+        ], $attachments);
+
+        $response = Http::withHeaders([
+            'x-api-key' => $this->apiKey,
+            'anthropic-version' => '2023-06-01',
+        ])->timeout(60)->post('https://api.anthropic.com/v1/messages', [
+            'model' => $this->model,
+            'max_tokens' => 8192,
+            'system' => $systemPrompt,
+            'messages' => [
+                ['role' => 'user', 'content' => [...$images, ['type' => 'text', 'text' => $userPrompt]]],
+            ],
+            'output_config' => ['format' => ['type' => 'json_schema', 'schema' => $schema]],
+        ]);
+
+        if ($response->failed()) {
+            throw new RuntimeException('Anthropic API error: '.$response->status());
+        }
+
+        // Hanya `end_turn` yang menjamin balasannya utuh dan sesuai skema.
+        if ($response->json('stop_reason') !== 'end_turn') {
+            throw new RuntimeException('Anthropic berhenti sebelum selesai: '.($response->json('stop_reason') ?? 'tanpa alasan'));
+        }
+
+        $usage = $response->json('usage', []);
+
+        return AiResult::fromJson(
+            // Model yang berpikir menaruh blok `thinking` lebih dulu.
+            text: collect($response->json('content', []))->firstWhere('type', 'text')['text'] ?? '',
+            tokensUsed: ($usage['input_tokens'] ?? 0) + ($usage['output_tokens'] ?? 0),
+            model: $response->json('model', $this->model),
+            providerLabel: 'Anthropic',
+        );
+    }
 }

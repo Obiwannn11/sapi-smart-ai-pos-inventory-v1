@@ -61,6 +61,7 @@ Satu baris per entri, urut dari terbaru — sama dengan urutan isinya di bawah. 
 
 | Tanggal | Tipe | Area | Judul |
 |---|---|---|---|
+| 2026-12-24 | ADDITION | AI | AI Bisa Membaca Foto dan Menyimpan Usulan yang Menunggu Keputusan Manusia (BL-106) |
 | 2026-12-24 | HOTFIX | AI / Kasir | Satu Varian Berhenti Terbaca Dua Baris oleh AI, dan Edit Transaksi Berhenti Mengganti Nama Barang di Struk (BL-117) |
 | 2026-12-24 | HOTFIX | Data Demo | Seeder Demo Menulis Subtotal Penjualannya — Toko Demo yang Sehat Berhenti Terbaca Rugi (BL-113) |
 | 2026-12-11 | HOTFIX | API | Tutup Kas Mobile Memakai Rekonsiliasi yang Sama dengan Web — Tidak Lagi Menghitung Uang Kasir Lain dan Penjualan Offline Kemarin (BL-028) |
@@ -303,6 +304,33 @@ Satu baris per entri, urut dari terbaru — sama dengan urutan isinya di bawah. 
 ---
 
 ## Revision History
+
+### [ADDITION] AI Bisa Membaca Foto dan Menyimpan Usulan yang Menunggu Keputusan Manusia (BL-106)
+- **Tanggal:** 2026-12-24
+- **Fase Terkait:** Di Luar Fase
+- **Dampak:** Migration | Model | Service
+- **Breaking Change:** Tidak
+- **Deskripsi:** Fondasi bagi foto struk jadi restock (`[BL-107]`), tanpa layar dan tanpa rute.
+  1. **Keempat provider menerima gambar dan membalas JSON.** `AiProvider::extract()` mengirim lampiran beserta JSON Schema. Balasan yang terpotong, ditolak model, atau bukan objek JSON berakhir sebagai galat, bukan data.
+  2. **Empat tabel:** `ai_conversations`, `ai_messages`, `ai_message_attachments`, `ai_proposals`. Panggilan gagal juga tercatat, beserta balasan mentahnya bila ada.
+  3. **AI hanya mengusulkan.** `AiAttachmentReader` menyimpan usulan `pending`; `AiProposalService` satu-satunya yang memutuskannya. Penulisannya tetap lewat service yang ada, di transaksi yang sama dengan pencatatan nasib usulannya.
+  4. **Tautan dua arah.** `ai_proposals.subject` menunjuk baris yang tertulis, dan `StockMovement::aiProposal()` menunjuk balik sampai ke fotonya.
+- **Keputusan bentuk:**
+  - Satu usulan = satu baris struk, bukan satu struk. Manusia memutuskan tiap baris sendiri, dan hanya begitu "seberapa sering AI-nya benar" bisa dihitung.
+  - Usulan asli tidak pernah ditimpa. Yang disetujui disimpan terpisah di `applied_payload`; bila berbeda, statusnya `edited`, bukan `applied`.
+  - Satu baris yang tidak sah menggugurkan seluruh balasan. Baris yang dibuang diam-diam akan terbaca sebagai struk yang lebih pendek.
+  - Varian yang cocok tidak diminta dari model; pencocokan tetap kerja manusia (`[BL-107]`).
+- **Yang belum ada:** penghitungan kuota (satuannya keputusan `[BL-107]`), voice note, dan uji terhadap provider sungguhan. Tesnya memakai balasan palsu.
+- **File Terdampak:**
+  - `app/Services/Ai/AiProvider.php`, `AiResult.php`, `AiAttachment.php`, `AnthropicProvider.php`, `GeminiProvider.php`, `OpenAiProvider.php` — `extract()`; SumoPod mewarisinya dari OpenAI
+  - `app/Services/Ai/AiAttachmentReader.php`, `app/Services/Ai/AiProposalService.php` — membaca lampiran, memutuskan usulan
+  - `app/Services/Ai/Proposals/` — bentuk usulan per jenis; baru ada `restock`
+  - `app/Models/AiConversation.php`, `AiMessage.php`, `AiMessageAttachment.php`, `AiProposal.php` beserta factory-nya
+  - `app/Services/StockService.php` — `restock()` mengembalikan `StockMovement` yang ditulisnya
+  - `tests/Feature/Ai/AiProposalTest.php`, `tests/Feature/Ai/AiProviderExtractTest.php`
+- **Catatan Migrasi:** `php artisan migrate` — empat tabel baru, tidak ada tabel lama yang diubah.
+
+---
 
 ### [HOTFIX] Satu Varian Berhenti Terbaca Dua Baris oleh AI, dan Edit Transaksi Berhenti Mengganti Nama Barang di Struk (BL-117)
 

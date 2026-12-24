@@ -159,11 +159,32 @@ lalu baca hanya potongan barisnya. Status entri yang sudah selesai bisa dijawab 
   4. Perbarui dokumentasi API mobile.
 - **Yang JANGAN dilakukan:** jangan menebak "varian dari saran" di server dari aturan yang ada (mis. "Croissant disarankan oleh Espresso yang juga di keranjang, jadi pasti hasil saran"). Pelanggan bisa memilih Croissant sendiri, dan tebakan itu membungkam saran untuk pesanan yang sah.
 
+### [BL-118] Kunci API Gemini Bisa Ikut Tersimpan di Pesan Galat, dan Model Gemini Bawaannya Sudah Dipensiunkan
+- **Ditemukan:** 2026-12-24 (temuan ikutan `[BL-106]`)
+- **Sumber:** Pembacaan `GeminiProvider` dan halaman deprecation Gemini API; belum direproduksi terhadap API sungguhan
+- **Status:** Open
+- **Prioritas:** Medium — hanya mengenai tenant yang memilih Gemini; provider bawaan aplikasi SumoPod
+- **Area Terdampak:**
+  - `app/Services/Ai/GeminiProvider.php` — `generate()` mengirim kunci lewat `?key=` di URL
+  - `app/Jobs/RunAiAnalysisJob.php` — menyimpan `$e->getMessage()` ke `ai_analyses.error`
+  - `config/ai.php` — bawaan `gemini-2.0-flash`
+- **Deskripsi:** Galat koneksi (mis. timeout) menyebut URL utuh, jadi kuncinya bisa ikut tersimpan di `ai_analyses.error` dan terbaca di layar. Terpisah dari itu, `gemini-2.0-flash` tercatat dipensiunkan mulai 2026-06-01, dengan pengganti yang disarankan `gemini-3.6-flash`.
+- **Usulan Perbaikan:**
+  1. Kirim kuncinya lewat header `x-goog-api-key`, seperti yang sudah dilakukan `GeminiProvider::extract()`.
+  2. Ganti model bawaannya, dan periksa tenant yang menyimpan `ai_model` lama.
+
+---
+
 ### [BL-107] Foto Struk Belum Bisa Jadi Restock — dan Karena Itu 41 dari 42 Varian Tidak Punya Tanggal Kedaluwarsa
 - **Ditemukan:** 2026-09-08
 - **Sumber:** Pertanyaan pemilik — *"bisa edit dan nambah dengan note otomatis dari ai … jadi foto struk, melalui vn, dll di dashboard owner"*. Angkanya ditemukan saat memeriksa apakah permintaan itu masuk akal, dan ternyata ia menjawab pertanyaan lain yang lebih mendesak.
-- **Status:** Open — **diblokir tiga hal**, urut dari yang paling murah: (1) jalur non-AI di blok "Alternatif murah" di bawah, yang harus dicoba dan diukur lebih dulu; (2) `[BL-106]` sebagai fondasi; (3) satu keputusan harga yang belum diambil.
+- **Status:** Open — **diblokir tiga hal**, urut dari yang paling murah: (1) jalur non-AI di blok "Alternatif murah" di bawah, yang harus dicoba dan diukur lebih dulu; (2) ~~`[BL-106]` sebagai fondasi~~ selesai 2026-12-24; (3) satu keputusan harga yang belum diambil.
 - **Catatan 2026-09-15:** satu bentuk "Alternatif murah" di bawah sudah dipasang: restock pada varian yang PERNAH bertanggal menuntut tanggal lagi, atau pernyataan eksplisit "Kiriman ini tidak punya tanggal kedaluwarsa" (entri `CHANGELOG.md` "Restock Menuntut Tanggal pada Varian yang Pernah Bertanggal"). Varian yang belum pernah bertanggal tetap tidak ditanya, jadi ia belum menyentuh sebagian besar varian di tabel di bawah. Dampaknya belum diukur.
+- **Titik mulai sesudah `[BL-106]` (2026-12-24):** `AiAttachmentReader::open()` lalu `read()` melahirkan usulan `restock` per baris struk; layar tinjauan memutuskannya lewat `AiProposalService::accept()` / `reject()`. Yang wajib dikerjakan di sini:
+  1. **Kuota.** `read()` sengaja tidak menghitungnya; job yang memanggilnya wajib memasangnya sebelum jalur ini dibuka.
+  2. **Uji dengan struk dan provider sungguhan.** Seluruh tesnya memakai balasan palsu. Yang paling perlu dilihat: apakah SumoPod meneruskan gambar dan `response_format` ke modelnya, dan apakah struk panjang masih terbaca sesudah dikecilkan ke sisi terpanjang 1280 piksel (`ProofFileService::MAIN_SIZE`).
+  3. **Beri tahu pemilik toko** bahwa fotonya dikirim ke penyedia AI. Sampai hari ini yang dikirim hanya data agregat.
+  4. **`unit_cost` belum punya penulis.** `StockService::restock()` tidak menerima harga modal.
 - **Prioritas:** High
 - **Area Terdampak:**
   - `app/Services/StockService.php:60` — `restock(..., ?string $expiryDate = null)`. **Jalur tulisnya sudah lengkap**, dari formulir sampai kolom. Yang kurang bukan mekanismenya — lihat temuan di bawah.
@@ -208,64 +229,6 @@ lalu baca hanya potongan barisnya. Status entri yang sudah selesai bisa dijawab 
 - **Yang TIDAK termasuk entri ini:** mencocokkan baris struk ke varian secara otomatis. Nama di struk supplier hampir tidak pernah sama dengan nama di katalog, dan menebaknya berarti mengarang. Pencocokan tetap kerja manusia di layar tinjauan; AI boleh menyarankan kandidat, tidak boleh memutuskan.
 
 - **Sesudah ini terbuka:** `[BL-105]` butir 4 jadi jujur — "Penyelamat Stok" baru pantas jadi nama unggulan setelah bahan bakarnya benar-benar terisi.
-
----
-
-### [BL-106] Harness AI Hanya Bisa Bicara — Belum Bisa Melihat Lampiran, dan Belum Punya Tempat Menaruh Usulan
-- **Ditemukan:** 2026-09-08
-- **Sumber:** Pertanyaan pemilik — *"bagaimana saya tingkatkan kemampuan agent harness nya? jadi bukan sekedar saran, tapi bisa edit dan nambah dengan note otomatis dari ai dengan memberikan chat logs untuk tracebility"*
-- **Status:** Open — fondasi bagi `[BL-107]`
-- **Prioritas:** Medium
-- **Area Terdampak:**
-  - `app/Services/Ai/AiProvider.php:11` — `generate(string $systemPrompt, array $context, string $userPrompt): AiResult`
-  - `app/Services/Ai/AiResult.php` — hanya `text` dan `tokensUsed`
-  - `app/Services/Ai/AnthropicProvider.php:17-28` — satu pesan user, teks saja, tanpa blok gambar
-  - `app/Services/Ai/AiProviderFactory.php:23-28` — empat provider di balik satu `match`
-  - `database/migrations/*_create_ai_analyses_table.php:21-22` — satu `prompt`, satu `result`
-  - `app/Mcp/Tools/BusinessDataTool.php` — seluruh tool MCP `#[IsReadOnly]`, owner-only
-
-- **Deskripsi — jarak sebenarnya, diverifikasi ke kode:**
-
-  | Yang diminta | Yang ada hari ini |
-  |---|---|
-  | AI membaca foto | `generate()` hanya menerima tiga string; tak satu pun provider mengirim blok gambar |
-  | AI membaca suara | tidak ada jalur audio di mana pun |
-  | AI mengusulkan perubahan | balasannya `string $text`; tidak ada bentuk terstruktur |
-  | Chat log untuk telusur | `ai_analyses` = satu prompt, satu hasil. Bukan percakapan |
-  | Catatan otomatis pada data | tidak ada satu pun kolom di aplikasi ini yang menyebut asal-usul AI |
-
-  Tool MCP memang ada, tapi ia bukan jalannya: seluruhnya read-only dan dipanggil **client milik owner** (Claude Desktop), bukan oleh aplikasi.
-
-- **Keputusan bentuk, dan ia dipaksa oleh keputusan-keputusan yang sudah diambil aplikasi ini sendiri.**
-  Empat preseden yang semuanya mengatakan hal yang sama:
-
-  1. `DiscountRule` — *"Aturan ini ADALAH persetujuannya. Sistem tidak pernah menurunkan harga sendiri."*
-  2. `[BL-035]` — *"Yang tetap terlarang adalah setelan yang mendarat tanpa pernah muncul di layar."*
-  3. `[BL-087]` — uang keluar laci di atas ambang tercatat dan terlihat, tapi belum mengurangi apa pun sampai owner menyetujui.
-  4. `[BL-018]` — lantai untung hanya manusia yang boleh menembus.
-
-  AI yang menulis langsung ke basis data membatalkan keempatnya sekaligus. Bentuk yang sah di aplikasi ini: **AI mengusulkan perubahan bertipe, manusia yang menjadikannya nyata**, dan yang menulis tetap service yang sudah ada beserta jejaknya (`StockMovement`, `transaction_edits`, dst).
-
-  Bonusnya bukan sekadar keamanan. Kalau nasib tiap usulan ikut dicatat — diterima, disunting, ditolak — aplikasi ini bisa menjawab **"seberapa sering AI-nya benar"**, persis seperti `upsell_events` menjawabnya untuk saran jual. Itu pertanyaan yang hampir tidak ada produk lain bisa jawab tentang fitur AI-nya sendiri.
-
-- **Yang perlu dikerjakan:**
-  1. **`AiProvider` tumbuh dua hal:** menerima lampiran (gambar, kelak audio) dan mengembalikan **JSON bertipe sesuai skema**, bukan prosa. `AiResult` ikut tumbuh.
-  2. **Tabel percakapan + usulan + provenance.** Percakapan (pesan, peran, lampiran), usulan (perubahan bertipe, status `pending|applied|edited|rejected`, siapa yang menerapkan, kapan), dan tautan dari baris yang akhirnya tertulis kembali ke pesan yang melahirkannya — supaya owner bisa mengklik dari sebuah mutasi stok ke foto struk asalnya. **Itulah arti "traceability" pada permintaan aslinya**, dan ia hanya berguna kalau tautannya dua arah.
-  3. Tabelnya **lahir sebelum permukaannya**, alasan yang sama dengan `upsell_events` (`[BL-017]` usulan 5) dan `expired_stock_records` (`[BL-105]`).
-
-- **JANGAN bangun agent loop lebih dulu.** Istilah "agent harness" pada permintaan aslinya menyiratkan percakapan multi-giliran dengan tool calling. Untuk struk→restock dan VN→catatan, **structured output sudah cukup**: satu panggilan, satu balasan JSON. Deterministik, gampang diuji, biayanya terduga. Loop multi-giliran baru perlu untuk "lakukan apa saja yang saya minta" — dan di situ biaya, latensi, serta cara gagalnya meledak bersamaan. Kalau ternyata benar-benar dibutuhkan, ia dibangun di atas fondasi ini, bukan menggantikannya.
-
-- **Percabangan yang harus diputuskan untuk voice note, dan ia mahal kalau salah pilih.**
-  Chat API tidak setara soal audio: Gemini menerimanya langsung, OpenAI menuntut endpoint transkripsi terpisah, Anthropic tidak menerima audio sama sekali. Dukungan SumoPod — provider bawaan — **belum diperiksa dan jangan ditebak**. Artinya `AiProviderFactory` yang hari ini rapi justru karena keempat provider setara akan berhenti setara.
-
-  **Alternatif yang layak dipertimbangkan lebih dulu: Web Speech API di peramban.** Transkripsi terjadi di HP, gratis, tanpa provider, tanpa kuota, dan AI tidak pernah menerima audio sama sekali — seluruh percabangan di atas lenyap. Bahasa Indonesia didukung. Ongkosnya: butuh online, dan dukungan iOS/Safari buruk. Untuk basis pengguna Android-first, ini kemungkinan pilihan yang lebih baik, tapi **harus diuji di perangkat nyata sebelum diputuskan**, bukan dipilih dari dokumentasi.
-
-- **VN di kasir: ditolak sebagai perintah, diterima sebagai alasan.**
-  Sebagai perintah ia menabrak `PRODUCT.md` (*"Speed is the product. Hesitation anywhere breaks trust."*) dan menabrak mode offline: rekam → unggah → transkripsi → konfirmasi, di lingkungan paling berisik di toko, pada satu-satunya alur yang tidak boleh ragu.
-
-  Tapi ada satu tempat di kasir yang justru cocok: **VN sebagai alasan yang sudah wajib ditulis** — `cash_drawer_movements` menuntut alasan (`[BL-087]`), begitu juga void. Mengetik alasan di HP saat antrean panjang persis situasi di mana VN menang, dan latensinya tidak menahan apa pun karena penjualannya sudah selesai. Ini sempit dan aman, dan hanya layak dikerjakan **setelah** VN owner terbukti dipakai.
-
-- **Satuan kuotanya diputuskan di `[BL-107]`, bukan di sini** — karena di sanalah pemakaian frekuensi tingginya mendarat.
 
 ---
 
@@ -748,6 +711,7 @@ Isi lengkap entri yang sudah selesai dipindahkan ke **`docs/BACKLOG-ARCHIVE.md`*
 
 | ID | Judul | Selesai | Entri penutup di `docs/CHANGELOG.md` |
 |---|---|---|---|
+| `BL-106` | Harness AI hanya bisa bicara — belum bisa melihat lampiran, dan belum punya tempat menaruh usulan | 2026-12-24 (fondasi tanpa layar: keempat provider menerima gambar dan membalas JSON berskema; tabel percakapan, usulan, dan tautan ke baris yang tertulis. Belum ada pemanggil di aplikasi, dan kuota belum dihitung — keduanya milik `[BL-107]`. Voice note tidak dikerjakan) | `[ADDITION] AI Bisa Membaca Foto dan Menyimpan Usulan yang Menunggu Keputusan Manusia (BL-106)` |
 | `BL-117` | Nama varian di baris penjualan berbeda tergantung jalurnya — satu varian terbaca dua baris oleh AI | 2026-12-24 (laba per produk dan produk terlaris AI dikelompokkan per id varian; edit transaksi mempertahankan nama yang tercetak. Usulan menulis nama varian saja dari server ditolak: struk dan papan dapur menampilkan kolom itu apa adanya) | `[HOTFIX] Satu Varian Berhenti Terbaca Dua Baris oleh AI, dan Edit Transaksi Berhenti Mengganti Nama Barang di Struk (BL-117)` |
 | `BL-113` | Seeder demo menulis transaksi tanpa `subtotal_amount` — laba dua tenant demo terbaca rugi | 2026-12-24 (kedua seeder menulis komponen uangnya, dua test penjaga, dan 1.019 baris lokal diperbaiki sekali jalan tanpa migrasi; temuan ikutannya jadi `[BL-117]`) | `[HOTFIX] Seeder Demo Menulis Subtotal Penjualannya — Toko Demo yang Sehat Berhenti Terbaca Rugi (BL-113)` |
 | `BL-115` | Penjualan offline kehilangan jejak potongannya — diskon dan harga khusus tidak terhitung di laporan mana pun | 2026-09-16 (payload membawa harga katalog dan aturan yang dilihat perangkat; server mengisi jejaknya sendiri dan memverifikasi klaimnya; harga khusus offline hanya sah dari owner; potongan tanpa aturan tetap dicatat lalu ditandai) | `[HOTFIX] Penjualan Offline Akhirnya Mencatat Jejak Potongannya — Diskon dan Harga Khusus Berhenti Hilang dari Laporan (BL-115)` |

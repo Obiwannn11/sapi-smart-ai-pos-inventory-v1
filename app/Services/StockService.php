@@ -213,9 +213,9 @@ class StockService
      * Tanggal kedaluwarsanya jadi milik batch BARU. Batch lama tetap memegang
      * tanggalnya sendiri; sebelum [BL-111] tanggal itu ditimpa tanpa jejak.
      */
-    public function restock(ProductVariant $variant, int $qty, ?string $notes = null, ?string $expiryDate = null): void
+    public function restock(ProductVariant $variant, int $qty, ?string $notes = null, ?string $expiryDate = null): StockMovement
     {
-        DB::transaction(function () use ($variant, $qty, $notes, $expiryDate) {
+        return DB::transaction(function () use ($variant, $qty, $notes, $expiryDate) {
             $this->batches->reconcile($variant);
 
             $variant->increment('stock', $qty);
@@ -234,6 +234,8 @@ class StockService
             // catatannya) menelan sebagian batch baru di sini.
             $this->batches->reconcile($variant);
             $this->batches->refreshExpiry($variant);
+
+            return $movement;
         });
     }
 
